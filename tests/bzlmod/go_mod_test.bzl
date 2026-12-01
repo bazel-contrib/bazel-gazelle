@@ -2,10 +2,9 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
     "//internal/bzlmod:go_mod.bzl",
     "go_sum_info",
-    "parse_go_mod",
+    "parse_go_mod_content",
     "parse_go_sum",
-    "parse_go_work",
-    "use_spec_to_label",
+    "parse_go_work_content",
 )
 
 _GO_MOD_CONTENT = """ go 1.18
@@ -37,29 +36,41 @@ tool  golang.org/x/tools/cmd/bisect
 """
 
 _EXPECTED_GO_MOD_PARSE_RESULT = struct(
-    go = (1, 18),
-    module = "github.com/bazelbuild/bazel-gazelle",
-    replace_map = {
-        "github.com/go-fsnotify/fsnotify": struct(local_path = None, from_version = None, to_path = "github.com/fsnotify/fsnotify", version = "1.4.2"),
-        "github.com/bmatcuk/doublestar/v4": struct(local_path = None, from_version = "4.0.2", to_path = "github.com/bmatcuk/doublestar/v4", version = "4.0.3"),
-        "example.org/hello": struct(local_path = "../fixtures/hello", from_version = None, to_path = "example.org/hello", version = "{"),
-    },
-    require = (
+    module = struct(path = "github.com/bazelbuild/bazel-gazelle"),
+    go = "1.18",
+    require = [
         struct(indirect = False, path = "github.com/bazelbuild/buildtools", version = "v0.0.0-20220531122519-a43aed7014c8"),
         struct(indirect = False, path = "github.com/bazelbuild/rules_go", version = "v0.n\\\"33.0"),
         struct(indirect = True, path = "github.com/bmatcuk/doublestar/v4", version = "v4.0.2"),
         struct(indirect = False, path = "golang.org/x/tools", version = "v0.1.11"),
         struct(indirect = False, path = "github.com/go-fsnotify/fsnotify", version = "v1.5.4"),
         struct(indirect = True, path = "golang.org/x/sys", version = "v0.0.0-20220624220833-87e55d714810"),
-    ),
-    tool = (
-        "golang.org/x/tools/cmd/bisect",
-    ),
+    ],
+    exclude = [
+        struct(path = "github.com/bazelbuild/rules_go", version = "v0.33.0"),
+    ],
+    replace = [
+        struct(
+            old = struct(path = "github.com/go-fsnotify/fsnotify", version = None),
+            new = struct(path = "github.com/fsnotify/fsnotify", version = "v1.4.2"),
+        ),
+        struct(
+            old = struct(path = "github.com/bmatcuk/doublestar/v4", version = "v4.0.2"),
+            new = struct(path = "github.com/bmatcuk/doublestar/v4", version = "v4.0.3"),
+        ),
+        struct(
+            old = struct(path = "example.org/hello", version = None),
+            new = struct(path = "../fixtures/hello", version = None),
+        ),
+    ],
+    tool = [
+        struct(path = "golang.org/x/tools/cmd/bisect"),
+    ],
 )
 
 def _go_mod_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, _EXPECTED_GO_MOD_PARSE_RESULT, parse_go_mod(_GO_MOD_CONTENT, "/go.mod"))
+    asserts.equals(env, _EXPECTED_GO_MOD_PARSE_RESULT, parse_go_mod_content(_GO_MOD_CONTENT, "/go.mod"))
     return unittest.end(env)
 
 go_mod_test = unittest.make(_go_mod_test_impl)
@@ -72,32 +83,17 @@ toolchain go1.22.2
 """
 
 _EXPECTED_GO_MOD_21_PARSE_RESULT = struct(
-    go = (1, 21),
-    module = "example.com",
-    replace_map = {},
-    require = (),
-    tool = (),
+    module = struct(path = "example.com"),
+    go = "1.21.0rc1",
+    require = [],
+    exclude = [],
+    replace = [],
+    tool = [],
 )
-
-def _use_spec_to_label_test_impl(ctx):
-    env = unittest.begin(ctx)
-
-    root_go_work = Label("@@org_example//:go.work")
-    asserts.equals(env, Label("@@org_example//go_mod_one:go.mod"), use_spec_to_label(root_go_work, "./go_mod_one"))
-    asserts.equals(env, Label("@@org_example//go_mod_one:go.mod"), use_spec_to_label(root_go_work, "./go_mod_one/"))
-    asserts.equals(env, Label("@@org_example//bar/go_mod_one:go.mod"), use_spec_to_label(root_go_work, "./bar/go_mod_one"))
-
-    package_go_work = Label("@@org_example//go:go.work")
-    asserts.equals(env, Label("@@org_example//go/foo/bar:go.mod"), use_spec_to_label(package_go_work, "./foo/bar"))
-    asserts.equals(env, Label("@@org_example//go:go.mod"), use_spec_to_label(package_go_work, "."))
-
-    return unittest.end(env)
-
-use_spec_test = unittest.make(_use_spec_to_label_test_impl)
 
 def _go_mod_21_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, _EXPECTED_GO_MOD_21_PARSE_RESULT, parse_go_mod(_GO_MOD_21_CONTENT, "/go.mod"))
+    asserts.equals(env, _EXPECTED_GO_MOD_21_PARSE_RESULT, parse_go_mod_content(_GO_MOD_21_CONTENT, "/go.mod"))
     return unittest.end(env)
 
 go_mod_21_test = unittest.make(_go_mod_21_test_impl)
@@ -113,19 +109,39 @@ godebug (
 """
 
 _EXPECTED_GO_MOD_GODEBUG_PARSE_RESULT = struct(
-    go = (1, 24),
-    module = "example.com",
-    replace_map = {},
-    require = (),
-    tool = (),
+    module = struct(path = "example.com"),
+    go = "1.24.6",
+    require = [],
+    exclude = [],
+    replace = [],
+    tool = [],
 )
 
 def _go_mod_godebug_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, _EXPECTED_GO_MOD_GODEBUG_PARSE_RESULT, parse_go_mod(_GO_MOD_GODEBUG_CONTENT, "/go.mod"))
+    asserts.equals(env, _EXPECTED_GO_MOD_GODEBUG_PARSE_RESULT, parse_go_mod_content(_GO_MOD_GODEBUG_CONTENT, "/go.mod"))
     return unittest.end(env)
 
 go_mod_godebug_test = unittest.make(_go_mod_godebug_test_impl)
+
+_GO_MOD_NO_GO_CONTENT = """module example.com
+"""
+
+_EXPECTED_GO_MOD_NO_GO_PARSE_RESULT = struct(
+    module = struct(path = "example.com"),
+    go = None,
+    require = [],
+    exclude = [],
+    replace = [],
+    tool = [],
+)
+
+def _go_mod_no_go_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, _EXPECTED_GO_MOD_NO_GO_PARSE_RESULT, parse_go_mod_content(_GO_MOD_NO_GO_CONTENT, "/go.mod"))
+    return unittest.end(env)
+
+go_mod_no_go_test = unittest.make(_go_mod_no_go_test_impl)
 
 _GO_SUM_CONTENT = """cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMTw=
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
@@ -166,32 +182,31 @@ replace example.org/hello => ../fixtures/hello
 """
 
 _EXPECTED_GO_WORK_PARSE_RESULT = struct(
-    go = (1, 18),
-    from_file_tags = [
-        struct(_is_dev_dependency = False, go_mod = Label("//go_mod_one:go.mod"), _from_go_work = True),
-        struct(_is_dev_dependency = False, go_mod = Label("//foo/go_mod_two:go.mod"), _from_go_work = True),
-        struct(_is_dev_dependency = False, go_mod = Label("//bar/baz/go_mod_three:go.mod"), _from_go_work = True),
-    ],
-    module_tags = [
-        struct(indirect = False, _parent_label = Label("//:go.work"), local_path = None, path = "github.com/fsnotify/fsnotify", version = "1.4.2"),
-        struct(indirect = False, _parent_label = Label("//:go.work"), local_path = None, path = "github.com/bmatcuk/doublestar/v4", version = "4.0.3"),
-        struct(indirect = False, _parent_label = Label("//:go.work"), local_path = "../fixtures/hello", path = "example.org/hello", version = "{"),
-    ],
-    replace_map = {
-        "github.com/go-fsnotify/fsnotify": struct(local_path = None, from_version = None, to_path = "github.com/fsnotify/fsnotify", version = "1.4.2"),
-        "github.com/bmatcuk/doublestar/v4": struct(local_path = None, from_version = "4.0.2", to_path = "github.com/bmatcuk/doublestar/v4", version = "4.0.3"),
-        "example.org/hello": struct(local_path = "../fixtures/hello", from_version = None, to_path = "example.org/hello", version = "{"),
-    },
+    go = "1.18",
     use = [
-        "./go_mod_one",
-        "./foo/go_mod_two",
-        "./bar/baz/go_mod_three",
+        struct(disk_path = "./go_mod_one"),
+        struct(disk_path = "./foo/go_mod_two"),
+        struct(disk_path = "./bar/baz/go_mod_three"),
+    ],
+    replace = [
+        struct(
+            old = struct(path = "github.com/go-fsnotify/fsnotify", version = None),
+            new = struct(path = "github.com/fsnotify/fsnotify", version = "v1.4.2"),
+        ),
+        struct(
+            old = struct(path = "github.com/bmatcuk/doublestar/v4", version = "v4.0.2"),
+            new = struct(path = "github.com/bmatcuk/doublestar/v4", version = "v4.0.3"),
+        ),
+        struct(
+            old = struct(path = "example.org/hello", version = None),
+            new = struct(path = "../fixtures/hello", version = None),
+        ),
     ],
 )
 
 def _go_work_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, _EXPECTED_GO_WORK_PARSE_RESULT, parse_go_work(_GO_WORK_CONTENT, Label("@@//:go.work")))
+    asserts.equals(env, _EXPECTED_GO_WORK_PARSE_RESULT, parse_go_work_content(_GO_WORK_CONTENT, "/go.work"))
     return unittest.end(env)
 
 go_work_test = unittest.make(_go_work_test_impl)
@@ -209,53 +224,20 @@ godebug (
 """
 
 _EXPECTED_GO_WORK_GODEBUG_PARSE_RESULT = struct(
-    go = (1, 24),
-    from_file_tags = [
-        struct(go_mod = Label("//foo/go_mod_one:go.mod"), _is_dev_dependency = False, _from_go_work = True),
-        struct(go_mod = Label("//bar/baz/go_mod_two:go.mod"), _is_dev_dependency = False, _from_go_work = True),
-    ],
-    module_tags = [],
-    replace_map = {},
+    go = "1.24",
     use = [
-        "./foo/go_mod_one",
-        "./bar/baz/go_mod_two",
+        struct(disk_path = "./foo/go_mod_one"),
+        struct(disk_path = "./bar/baz/go_mod_two"),
     ],
+    replace = [],
 )
 
 def _go_work_godebug_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, _EXPECTED_GO_WORK_GODEBUG_PARSE_RESULT, parse_go_work(_GO_WORK_GODEBUG_CONTENT, Label("@@//:go.work")))
+    asserts.equals(env, _EXPECTED_GO_WORK_GODEBUG_PARSE_RESULT, parse_go_work_content(_GO_WORK_GODEBUG_CONTENT, "/go.work"))
     return unittest.end(env)
 
 go_work_godebug_test = unittest.make(_go_work_godebug_test_impl)
-
-_GO_WORK_IN_PACKAGE_CONTENT = """go 1.24
-use (
-    ./foo/bar
-    .
-)
-"""
-
-_EXPECTED_GO_WORK_IN_PACKAGE_PARSE_RESULT = struct(
-    go = (1, 24),
-    from_file_tags = [
-        struct(go_mod = Label("//go/foo/bar:go.mod"), _is_dev_dependency = False, _from_go_work = True),
-        struct(go_mod = Label("//go:go.mod"), _is_dev_dependency = False, _from_go_work = True),
-    ],
-    module_tags = [],
-    replace_map = {},
-    use = [
-        "./foo/bar",
-        ".",
-    ],
-)
-
-def _go_work_in_package_test_impl(ctx):
-    env = unittest.begin(ctx)
-    asserts.equals(env, _EXPECTED_GO_WORK_IN_PACKAGE_PARSE_RESULT, parse_go_work(_GO_WORK_IN_PACKAGE_CONTENT, Label("@@//go:go.work")))
-    return unittest.end(env)
-
-go_work_in_package_test = unittest.make(_go_work_in_package_test_impl)
 
 def go_mod_test_suite(name):
     unittest.suite(
@@ -263,9 +245,8 @@ def go_mod_test_suite(name):
         go_mod_test,
         go_mod_21_test,
         go_mod_godebug_test,
+        go_mod_no_go_test,
         go_sum_test,
         go_work_test,
         go_work_godebug_test,
-        go_work_in_package_test,
-        use_spec_test,
     )

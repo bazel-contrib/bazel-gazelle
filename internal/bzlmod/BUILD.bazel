@@ -47,7 +47,6 @@ bzl_library(
     name = "go_mod",
     srcs = ["go_mod.bzl"],
     visibility = ["//:__subpackages__"],
-    deps = [":semver"],
 )
 
 bzl_library(

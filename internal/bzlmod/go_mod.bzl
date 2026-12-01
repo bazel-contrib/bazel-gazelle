@@ -14,8 +14,6 @@
 
 "Helper functions for go_deps related to go.mod and go.sum files"
 
-load(":semver.bzl", "COMPARES_HIGHEST_SENTINEL")
-
 def go_sum_info(*, sum, go_sum_label = None):
     """
     Tracks a sum of a Go module's content
@@ -104,189 +102,96 @@ def _sum_source(info):
         return "a go_deps.module tag"
     return str(info.go_sum_label)
 
-def _validate_go_version(path, state, tokens, line_no):
-    if len(tokens) == 1:
-        fail("{}:{}: expected another token after 'go'".format(path, line_no))
-    if state["go"] != None:
-        fail("{}:{}: unexpected second 'go' directive".format(path, line_no))
-    if len(tokens) > 2:
-        fail("{}:{}: unexpected token '{}' after '{}'".format(path, line_no, tokens[2], tokens[1]))
-
-def use_spec_to_label(go_work_label, use_directive):
-    if use_directive.startswith("../") or "/../" in use_directive or use_directive.endswith("/.."):
-        fail("go.work use directive: '{}' contains '..' which is not currently supported.".format(use_directive))
-
-    if use_directive.startswith("/"):
-        fail("go.work use directive: '{}' is an absolute path, which is not currently supported.".format(use_directive))
-
-    if use_directive.startswith("./"):
-        use_directive = use_directive[2:]
-
-    if use_directive.endswith("/"):
-        use_directive = use_directive[:-1]
-
-    if use_directive == ".":
-        use_directive = ""
-
-    label_package = go_work_label.package
-    if use_directive:
-        label_package = go_work_label.package + "/" + use_directive if go_work_label.package else use_directive
-
-    return Label("@@{}//{}:go.mod".format(go_work_label.repo_name, label_package))
-
-def go_work_from_label(module_ctx, go_work_label):
-    """Loads deps from a go.work file"""
-    go_work_path = module_ctx.path(go_work_label)
-    go_work_content = module_ctx.read(go_work_path)
-    go_work = parse_go_work(go_work_content, go_work_label)
-
-    return _relativize_replace_paths(go_work, go_work_path)
-
-def parse_go_work(content, go_work_label):
-    # see: https://go.dev/ref/mod#go-work-file
-
-    # Valid directive values understood by this parser never contain tabs or
-    # carriage returns, so we can simplify the parsing below by canonicalizing
-    # whitespace upfront.
-    content = content.replace("\t", " ").replace("\r", " ")
-
-    state = {
-        "go": None,
-        "use": [],
-        "replace": {},
-    }
-
-    current_directive = None
-    for line_no, line in enumerate(content.splitlines(), 1):
-        tokens, _ = _tokenize_line(line, go_work_label.name, line_no)
-
-        if not tokens:
-            continue
-
-        if current_directive:
-            if tokens[0] == ")":
-                current_directive = None
-            elif current_directive == "use":
-                state["use"].append(tokens[0])
-            elif current_directive == "replace":
-                _parse_replace_directive(state, tokens, go_work_label.name, line_no)
-            elif current_directive == "godebug":
-                pass
-            else:
-                fail("{}:{}: unexpected directive '{}'".format(go_work_label.name, line_no, current_directive))
-        elif tokens[0] == "go":
-            _validate_go_version(go_work_label.name, state, tokens, line_no)
-            go = tokens[1]
-        elif tokens[0] == "replace":
-            if tokens[1] == "(":
-                current_directive = tokens[0]
-                continue
-            else:
-                _parse_replace_directive(state, tokens[1:], go_work_label.name, line_no)
-        elif tokens[0] == "use":
-            if len(tokens) != 2:
-                fail("{}:{}: expected path or block in 'use' directive".format(go_work_label.name, line_no))
-            elif tokens[1] == "(":
-                current_directive = tokens[0]
-                continue
-            else:
-                state["use"].append(tokens[1])
-        elif tokens[0] in ("toolchain", "ignore"):
-            continue
-        elif tokens[0] == "godebug":
-            if tokens[1] == "(":
-                current_directive = tokens[0]
-            continue
-        else:
-            fail("{}:{}: unexpected directive '{}'".format(go_work_label.name, line_no, tokens[0]))
-
-    major, minor = go.split(".")[:2]
-
-    go_mods = [use_spec_to_label(go_work_label, use) for use in state["use"]]
-    from_file_tags = [struct(go_mod = go_mod, _is_dev_dependency = False, _from_go_work = True) for go_mod in go_mods]
-
-    module_tags = [struct(version = mod.version, path = mod.to_path, _parent_label = go_work_label, local_path = mod.local_path, indirect = False) for mod in state["replace"].values()]
-
-    return struct(
-        go = (int(major), int(minor)),
-        from_file_tags = from_file_tags,
-        replace_map = state["replace"],
-        module_tags = module_tags,
-        use = state["use"],
-    )
-
-# this exists because we are unable to create a path object in unit tests, we
-# must do this as a post-process step or we cannot unit test go_mod parsing
-def _relativize_replace_paths(go_mod, go_mod_path):
-    new_replace_map = {}
-
-    for key in go_mod.replace_map:
-        value = go_mod.replace_map[key]
-
-        local_path = value.local_path
-
-        if local_path:
-            # drop the go.mod from the path, to get the directory
-            directory = go_mod_path.dirname
-
-            # now that we have the directory, we can use the use replace directive to get the full path
-            local_path = str(directory.get_child(local_path))
-
-        new_replace_map[key] = struct(
-            from_version = value.from_version,
-            to_path = value.to_path,
-            version = value.version,
-            local_path = local_path,
-        )
-
-    new_go_mod = {
-        attr: getattr(go_mod, attr)
-        for attr in dir(go_mod)
-        if not type(getattr(go_mod, attr)) == "builtin_function_or_method"
-    }
-
-    new_go_mod["replace_map"] = new_replace_map
-    return struct(**new_go_mod)
-
-def deps_from_go_mod(module_ctx, go_mod_label):
-    """Loads the entries from a go.mod file.
+def parse_go_work(module_ctx, go_work):
+    """Reads and parses a go.work file
 
     Args:
-        module_ctx: a https://bazel.build/rules/lib/module_ctx object passed
-            from the MODULE.bazel call.
-        go_mod_label: a Label for a `go.mod` file.
+        module_ctx: a https://bazel.build/rules/lib/module_ctx object.
+        go_work: the go.work file, as a string, Label, or path accepted by
+            module_ctx.read.
 
     Returns:
-        a tuple (Go module path, deps, replace map, tools), where deps is a list of structs representing
-        `require` statements from the go.mod file.
+        A struct as returned by parse_go_work_content.
     """
-    _check_go_mod_name(go_mod_label.name)
+    return parse_go_work_content(module_ctx.read(go_work), go_work)
 
-    go_mod_path = module_ctx.path(go_mod_label)
-    go_mod_content = module_ctx.read(go_mod_path)
-    go_mod = parse_go_mod(go_mod_content, go_mod_path)
-    go_mod = _relativize_replace_paths(go_mod, go_mod_path)
+def parse_go_mod(module_ctx, go_mod):
+    """Reads and parses a go.mod file
 
-    if go_mod.go[0] != 1 or go_mod.go[1] < 17:
-        # go.mod files only include entries for all transitive dependencies as
-        # of Go 1.17.
-        fail("go_deps.from_file requires a go.mod file generated by Go 1.17 or later. Fix {} with 'go mod tidy -go=1.17'.".format(go_mod_label))
+    Args:
+        module_ctx: a https://bazel.build/rules/lib/module_ctx object.
+        go_mod: the go.mod file, as a string, Label, or path accepted by
+            module_ctx.read.
 
-    deps = []
-    for require in go_mod.require:
-        deps.append(struct(
-            path = require.path,
-            version = require.version,
-            indirect = require.indirect,
-            local_path = None,
-            _parent_label = go_mod_label,
-        ))
+    Returns:
+        A struct as returned by parse_go_mod_content.
+    """
+    return parse_go_mod_content(module_ctx.read(go_mod), go_mod)
 
-    return go_mod.module, deps, go_mod.replace_map, go_mod.tool
+_GO_MOD_DIRECTIVES = ["module", "go", "toolchain", "godebug", "require", "exclude", "replace", "retract", "tool", "ignore"]
 
-def parse_go_mod(content, path):
-    # See https://go.dev/ref/mod#go-mod-file.
+_GO_WORK_DIRECTIVES = ["go", "toolchain", "godebug", "use", "replace", "ignore"]
 
+def parse_go_mod_content(content, path):
+    """Parses a go.mod file
+
+    See https://go.dev/ref/mod#go-mod-file. The result is structurally
+    similar to the output of 'go mod edit -json', with lowercase snake_case
+    struct fields instead of dict keys. Optional strings are None when absent,
+    and lists are empty when absent. Only the fields used by go_deps are
+    included; other directives are recognized but discarded.
+
+    Args:
+        content: the content of the file.
+        path: the file as a string, Label, or path, used in error messages.
+
+    Returns:
+        A struct with fields:
+            module: struct(path)
+            go: the go directive version string, or None.
+            require: list of struct(path, version, indirect).
+            exclude: list of struct(path, version).
+            replace: list of struct(old, new), each a struct(path, version).
+            tool: list of struct(path).
+    """
+    state = _parse_mod_file(content, path, _GO_MOD_DIRECTIVES)
+    if not state["module"]:
+        fail("{}: expected a module directive".format(path))
+
+    return struct(
+        module = struct(path = state["module"]),
+        go = state["go"],
+        require = state["require"],
+        exclude = state["exclude"],
+        replace = state["replace"],
+        tool = state["tool"],
+    )
+
+def parse_go_work_content(content, path):
+    """Parses a go.work file
+
+    See https://go.dev/ref/mod#go-work-file. The result is structurally
+    similar to the output of 'go work edit -json', with the same conventions
+    as parse_go_mod_content.
+
+    Args:
+        content: the content of the file.
+        path: the file as a string, Label, or path, used in error messages.
+
+    Returns:
+        A struct with fields:
+            go: the go directive version string, or None.
+            use: list of struct(disk_path).
+            replace: list of struct(old, new), each a struct(path, version).
+    """
+    state = _parse_mod_file(content, path, _GO_WORK_DIRECTIVES)
+    return struct(
+        go = state["go"],
+        use = state["use"],
+        replace = state["replace"],
+    )
+
+def _parse_mod_file(content, path, directives):
     # Valid directive values understood by this parser never contain tabs or
     # carriage returns, so we can simplify the parsing below by canonicalizing
     # whitespace upfront.
@@ -296,8 +201,10 @@ def parse_go_mod(content, path):
         "module": None,
         "go": None,
         "require": [],
-        "replace": {},
+        "exclude": [],
+        "replace": [],
         "tool": [],
+        "use": [],
     }
 
     current_directive = None
@@ -306,62 +213,47 @@ def parse_go_mod(content, path):
         if not tokens:
             continue
 
-        if not current_directive:
-            if tokens[0] not in ["module", "go", "require", "replace", "exclude", "retract", "toolchain", "tool", "godebug", "ignore"]:
-                fail("{}:{}: unexpected token '{}' at start of line".format(path, line_no, tokens[0]))
-            if len(tokens) == 1:
-                fail("{}:{}: expected another token after '{}'".format(path, line_no, tokens[0]))
-
-            # The 'go' directive only has a single-line form and is thus parsed
-            # here rather than in _parse_directive.
-            if tokens[0] == "go":
-                _validate_go_version(path, state, tokens, line_no)
-                state["go"] = tokens[1]
-
-            if tokens[1] == "(":
-                current_directive = tokens[0]
-                if len(tokens) > 2:
-                    fail("{}:{}: unexpected token '{}' after '('".format(path, line_no, tokens[2]))
-                continue
-
-            _parse_directive(state, tokens[0], tokens[1:], comment, path, line_no)
-
-        elif tokens[0] == ")":
-            current_directive = None
-            if len(tokens) > 1:
-                fail("{}:{}: unexpected token '{}' after ')'".format(path, line_no, tokens[1]))
+        if current_directive:
+            if tokens[0] == ")":
+                if len(tokens) > 1:
+                    fail("{}:{}: unexpected token '{}' after ')'".format(path, line_no, tokens[1]))
+                current_directive = None
+            else:
+                _parse_directive(state, current_directive, tokens, comment, path, line_no)
             continue
 
-        else:
-            _parse_directive(state, current_directive, tokens, comment, path, line_no)
+        if tokens[0] not in directives:
+            fail("{}:{}: unexpected directive '{}'".format(path, line_no, tokens[0]))
+        if len(tokens) == 1:
+            fail("{}:{}: expected another token after '{}'".format(path, line_no, tokens[0]))
 
-    module = state["module"]
-    if not module:
-        fail("Expected a module directive in go.mod file")
+        # The 'go' and 'toolchain' directives only have single-line forms.
+        if tokens[1] == "(" and tokens[0] not in ("go", "toolchain"):
+            if len(tokens) > 2:
+                fail("{}:{}: unexpected token '{}' after '('".format(path, line_no, tokens[2]))
+            current_directive = tokens[0]
+            continue
 
-    go = state["go"]
-    if not go:
-        # "As of the Go 1.17 release, if the go directive is missing, go 1.16 is assumed."
-        go = "1.16"
+        _parse_directive(state, tokens[0], tokens[1:], comment, path, line_no)
 
-    # The go directive can contain patch and pre-release versions, but we omit them.
-    major, minor = go.split("rc")[0].split(".")[:2]
+    if current_directive:
+        fail("{}: unterminated '{}' block".format(path, current_directive))
 
-    return struct(
-        module = module,
-        go = (int(major), int(minor)),
-        require = tuple(state["require"]),
-        replace_map = state["replace"],
-        tool = tuple(state["tool"]),
-    )
+    return state
 
 def _parse_directive(state, directive, tokens, comment, path, line_no):
     if directive == "module":
         if state["module"] != None:
             fail("{}:{}: unexpected second 'module' directive".format(path, line_no))
         if len(tokens) > 1:
-            fail("{}:{}: unexpected token '{}' after '{}'".format(path, line_no, tokens[1]))
+            fail("{}:{}: unexpected token '{}' after '{}'".format(path, line_no, tokens[1], tokens[0]))
         state["module"] = tokens[0]
+    elif directive == "go":
+        if state["go"] != None:
+            fail("{}:{}: unexpected second 'go' directive".format(path, line_no))
+        if len(tokens) > 1:
+            fail("{}:{}: unexpected token '{}' after '{}'".format(path, line_no, tokens[1], tokens[0]))
+        state["go"] = tokens[0]
     elif directive == "require":
         if len(tokens) != 2:
             fail("{}:{}: expected module path and version in 'require' directive".format(path, line_no))
@@ -370,56 +262,41 @@ def _parse_directive(state, directive, tokens, comment, path, line_no):
             version = tokens[1],
             indirect = comment == "indirect",
         ))
+    elif directive == "exclude":
+        if len(tokens) != 2:
+            fail("{}:{}: expected module path and version in 'exclude' directive".format(path, line_no))
+        state["exclude"].append(struct(
+            path = tokens[0],
+            version = tokens[1],
+        ))
     elif directive == "replace":
-        _parse_replace_directive(state, tokens, path, line_no)
+        state["replace"].append(_parse_replace_directive(tokens, path, line_no))
     elif directive == "tool":
         if len(tokens) != 1:
-            fail("{}:{}: expected module path in 'tool' directive".format(path, line_no))
-        state["tool"].append(tokens[0])
+            fail("{}:{}: expected package path in 'tool' directive".format(path, line_no))
+        state["tool"].append(struct(path = tokens[0]))
+    elif directive == "use":
+        if len(tokens) != 1:
+            fail("{}:{}: expected directory path in 'use' directive".format(path, line_no))
+        state["use"].append(struct(disk_path = tokens[0]))
 
-    # TODO: Handle exclude.
+    # Other directives (toolchain, godebug, retract, ignore) are not needed.
 
-def _parse_replace_directive(state, tokens, path, line_no):
-    # replacements key off of the from_path
-    from_path = tokens[0]
-
-    # pattern: replace from_path => to_path to_version
-    if len(tokens) == 4 and tokens[1] == "=>":
-        state["replace"][from_path] = struct(
-            from_version = None,
-            to_path = tokens[2],
-            local_path = None,
-            version = _canonicalize_raw_version(tokens[3]),
-        )
-
-        # pattern: replace from_path from_version => to_path to_version
-    elif len(tokens) == 5 and tokens[2] == "=>":
-        state["replace"][from_path] = struct(
-            from_version = _canonicalize_raw_version(tokens[1]),
-            to_path = tokens[3],
-            version = _canonicalize_raw_version(tokens[4]),
-            local_path = None,
-        )
-
-        # pattern: replace from_path from_version => file_path
-    elif len(tokens) == 4 and tokens[2] == "=>":
-        state["replace"][from_path] = struct(
-            from_version = _canonicalize_raw_version(tokens[1]),
-            to_path = from_path,
-            local_path = tokens[3],
-            version = COMPARES_HIGHEST_SENTINEL,
-        )
-
-        # pattern: replace from_path => to_path
-    elif len(tokens) == 3 and tokens[1] == "=>":
-        state["replace"][from_path] = struct(
-            from_version = None,
-            to_path = from_path,
-            local_path = tokens[2],
-            version = COMPARES_HIGHEST_SENTINEL,
-        )
+def _parse_replace_directive(tokens, path, line_no):
+    # pattern: old_path [old_version] => new_path [new_version]
+    if len(tokens) >= 3 and tokens[1] == "=>":
+        old, new = tokens[:1], tokens[2:]
+    elif len(tokens) >= 4 and tokens[2] == "=>":
+        old, new = tokens[:2], tokens[3:]
     else:
-        fail("{}:{}: unexpected tokens '{}'".format(path, line_no, tokens))
+        fail("{}:{}: expected '=>' in 'replace' directive".format(path, line_no))
+    if len(new) > 2:
+        fail("{}:{}: unexpected token '{}' in 'replace' directive".format(path, line_no, new[2]))
+
+    return struct(
+        old = struct(path = old[0], version = old[1] if len(old) > 1 else None),
+        new = struct(path = new[0], version = new[1] if len(new) > 1 else None),
+    )
 
 def _tokenize_line(line, path, line_no):
     tokens = []
@@ -474,12 +351,3 @@ def _tokenize_line(line, path, line_no):
             tokens.append(token)
 
     return tokens, None
-
-def _check_go_mod_name(name):
-    if name != "go.mod":
-        fail("go_deps.from_file requires a 'go.mod' file, not '{}'".format(name))
-
-def _canonicalize_raw_version(raw_version):
-    if raw_version.startswith("v"):
-        return raw_version[1:]
-    return raw_version
