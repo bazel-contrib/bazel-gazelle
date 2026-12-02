@@ -77,13 +77,6 @@ TEST = r"""
     "./newer_dep/go.mod": "module example.com/newer\n\ngo 1.24.12\n",
     "./root/go.mod": "module example.com/root\n\ngo 1.24.12\n\nrequire example.com/newer v1.5.0 // indirect\n"
   },
-  "executions": {
-    "main": {
-      "go mod edit -json -- ./matching_dep/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/matching\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": null,\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go mod edit -json -- ./newer_dep/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/newer\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": null,\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go mod edit -json -- ./root/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/root\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"example.com/newer\",\n\t\t\t\"Version\": \"v1.5.0\",\n\t\t\t\"Indirect\": true\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n"
-    }
-  },
   "want": {
     "main": {
       "repos": [

@@ -26,11 +26,6 @@ TEST = r"""
   "files": {
     "./root/bazel.mod": "module example.com/root\n\ngo 1.24.12\n"
   },
-  "executions": {
-    "main": {
-      "go mod edit -json -- ./root/bazel.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/root\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": null,\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n"
-    }
-  },
   "want": {
     "main": {
       "fail": [

@@ -22,7 +22,7 @@ load(
     "DEFAULT_BUILD_FILE_GENERATION_BY_PATH",
     "DEFAULT_DIRECTIVES_BY_PATH",
 )
-load(":go_mod.bzl", "add_sums", "go_sum_info", "parse_go_sum")
+load(":go_mod.bzl", "add_sums", "go_sum_info", "parse_go_mod", "parse_go_sum", "parse_go_work")
 load(":go_repository_config.bzl", "go_repository_config")
 load(
     ":goproxy.bzl",
@@ -118,15 +118,23 @@ def go_deps_impl(module_ctx):
     # which is free of host-specific paths, is persisted.
     go_exec_env = host_network_env(module_ctx.os.environ) | resolve_go_env(module_ctx, go_env, cache_go_env_label)
     go_tool = go_exec_env["GOROOT"] + "/bin/go" + executable_extension(module_ctx)
-    watch(module_ctx, go_tool)
+
+    if version_selection_mode == SLOW_CORRECT_MODE:
+        watch(module_ctx, go_tool)
+        go_version_str = _go_version(module_ctx, go_tool, go_exec_env)
+        if go_version_str == None:
+            return None
+    else:
+        # The version is only written to the synthetic workspace files, which
+        # aren't needed in this mode. Avoid running the go tool.
+        go_version_str = "1.24"
 
     # Create a scratch Go workspace (with a synthetic go.work and go.mod file)
     # expressing constraints from go_deps tags, linking with go.mod files
     # provided by go_deps.from_file.
     workspace = _create_workspace_from_tags(
         module_ctx,
-        go_tool,
-        go_exec_env,
+        go_version_str,
         should_write_files = version_selection_mode == SLOW_CORRECT_MODE,
     )
     if module_ctx.failed() or workspace == None:
@@ -814,7 +822,7 @@ def _local_replace_path(dir_path):
         return _modfile_token(dir_path)
     return _modfile_token("./" + dir_path)
 
-def _create_workspace_from_tags(module_ctx, go_tool, go_env, should_write_files):
+def _create_workspace_from_tags(module_ctx, go_version_str, should_write_files):
     """
     Create a scratch go.work workspace based on go_deps tags.
 
@@ -846,9 +854,8 @@ def _create_workspace_from_tags(module_ctx, go_tool, go_env, should_write_files)
 
     Args:
         module_ctx: the module context.
-        go_tool: path to the go tool, needed for 'go mod edit -json',
-            'go work edit -json'.
-        go_env: environment to run the go tool with.
+        go_version_str: the version of the Go toolchain, as returned by
+            _go_version. Used in go directives in the synthetic workspace.
         should_write_files: whether to actually write .work, .mod, and .sum
             files in the synthetic workspace. These are only needed by
             'go list -m'.
@@ -870,10 +877,7 @@ def _create_workspace_from_tags(module_ctx, go_tool, go_env, should_write_files)
           go.work.sum files and go_deps.module tags.
     """
 
-    go_version_info = _go_version(module_ctx, go_tool, go_env)
-    if go_version_info == None:
-        return None
-    go_version_str, go_version = go_version_info
+    go_version = _parse_go_version(go_version_str)
 
     go_work_lines = [
         "go {}".format(go_version_str),
@@ -925,29 +929,28 @@ def _create_workspace_from_tags(module_ctx, go_tool, go_env, should_write_files)
                 module_ctx.fail("go_deps.from_file requires a 'go.mod' file, not '{}'".format(go_mod_label))
                 return
             go_mod_path = module_ctx.path(go_mod_label)
-            watch(module_ctx, go_mod_path)
             go_sum_path = go_mod_path.dirname.get_child("go.sum")
             go_sum_content = None
+            watch(module_ctx, go_sum_path)
             if go_sum_path.exists:
-                watch(module_ctx, go_sum_path)
                 go_sum_content = module_ctx.read(go_sum_path)
                 go_sum_label = Label(str(go_mod_label)[:-len(".mod")] + ".sum")
                 add_sums(module_ctx, sums, parse_go_sum(go_sum_content, go_sum_label))
                 if module_ctx.failed():
                     return
-            go_mod_json = _parse_go_mod_json(module_ctx, go_tool, go_env, go_mod_path)
-            if module_ctx.failed():
-                return
+            go_mod = parse_go_mod(module_ctx, go_mod_path)
 
-            # 'go mod edit -json' omits the key if there is no go directive.
-            # Go would assume 1.16, but any go.mod file written by a
-            # reasonably recent version of Go has one.
-            go_mod_version_str = go_mod_json.get("Go")
+            # Go would assume 1.16 if there is no go directive, but any go.mod
+            # file written by a reasonably recent version of Go has one.
+            go_mod_version_str = go_mod.go
             if not go_mod_version_str:
                 module_ctx.fail("{}: go.mod file has no go directive. Add one with 'go mod edit -go=<version>'.".format(go_mod_label))
                 return
+
+            # 'go list -m' would fail if a go.mod file requires a newer
+            # version of Go, so only check when it will run.
             go_mod_version = _parse_go_version(go_mod_version_str)
-            if go_mod_version > go_version:
+            if should_write_files and go_mod_version > go_version:
                 module_ctx.fail("""\
 In {go_mod_label}, go version is {go_mod_version}, but Bazel is using {go_version}.
 To correct this:
@@ -964,12 +967,12 @@ To correct this:
                 ))
                 return
             if _module_acts_as_root(module_ctx, module):
-                tool_importpaths = [tool["Path"] for tool in go_mod_json.get("Tool") or []]
+                tool_importpaths = [tool.path for tool in go_mod.tool]
             else:
                 tool_importpaths = []
             acts_as_root = _module_acts_as_root(module_ctx, module)
             info = _bazel_go_mod_info(
-                importpath = go_mod_json["Module"]["Path"],
+                importpath = go_mod.module.path,
                 go_mod_label = go_mod_label,
                 repo_name = go_mod_label.repo_name,
                 bazel_dep_name = module.name,
@@ -979,11 +982,11 @@ To correct this:
                 tool_importpaths = tool_importpaths,
             )
             bazel_go_modules[info.importpath] = info
-            for r in go_mod_json.get("Require") or []:
+            for r in go_mod.require:
                 required_mods.append(_go_require_info(
-                    importpath = r["Path"],
-                    version = r["Version"],
-                    indirect = bool(r.get("Indirect")),
+                    importpath = r.path,
+                    version = r.version,
+                    indirect = r.indirect,
                     is_dev_dependency = is_dev_dependency,
                     from_root = acts_as_root,
                 ))
@@ -992,20 +995,17 @@ To correct this:
                 # the Bazel root module without modification.
                 bazel_go_module_dirs[info.importpath] = path_str(go_mod_path.dirname)
                 go_work_lines.append("use {}".format(_modfile_token(path_str(go_mod_path.dirname))))
-                _fix_replace_paths(go_mod_path, go_mod_json)
                 replacements.update({
-                    (r["Old"]["Path"], r["Old"].get("Version") or None): (r["New"]["Path"], r["New"].get("Version") or None)
-                    for r in go_mod_json.get("Replace") or []
+                    (r.old.path, r.old.version): (r.new.path, r.new.version)
+                    for r in _fix_replace_paths(go_mod_path, go_mod.replace)
                 })
             else:
                 # We want to ignore 'replace' and 'exclude' directives from go.mod
                 # files outside the root module. We need to parse, modify, and copy
                 # the file.
-                go_mod_json["Replace"] = None
-                go_mod_json["Exclude"] = None
                 copied_go_mod_path = module_ctx.path(paths.join("mod", module.name, _label_to_rel(go_mod_label)))
                 if should_write_files:
-                    module_ctx.file(copied_go_mod_path, _format_go_mod_json(go_mod_json))
+                    module_ctx.file(copied_go_mod_path, _format_go_mod_without_replace_or_exclude(go_mod))
                     if go_sum_content != None:
                         copied_go_sum_path = copied_go_mod_path.dirname.get_child("go.sum")
                         module_ctx.file(copied_go_sum_path, go_sum_content)
@@ -1025,18 +1025,14 @@ To correct this:
             else:
                 # go.work
                 go_work_path = module_ctx.path(tag.go_work)
-                go_work_json = _parse_go_work_json(module_ctx, go_tool, go_env, go_work_path)
-                if module_ctx.failed():
-                    return None
+                go_work = parse_go_work(module_ctx, go_work_path)
 
-                # 'go work edit -json' reports "Use": null for a go.work file
-                # without use directives, like one written by 'go work init'.
-                for u in go_work_json.get("Use") or []:
+                for u in go_work.use:
                     # Go resolves relative use paths (including bare paths
                     # like "foo") from the go.work file's directory. The
                     # go.mod file must be within the Bazel module so that we
                     # can reference it with a label.
-                    disk_path = u["DiskPath"]
+                    disk_path = u.disk_path
                     if paths.is_absolute(disk_path):
                         module_ctx.fail("in {}, use directive '{}' is an absolute path, which is not supported. Use a path relative to the go.work file within the Bazel module.".format(tag.go_work, disk_path))
                         return None
@@ -1050,15 +1046,12 @@ To correct this:
                     visit_go_mod(go_mod_label, is_dev_dependency, from_go_work = True)
 
                 if _module_acts_as_root(module_ctx, module):
-                    _fix_replace_paths(go_work_path, go_work_json)
+                    go_work_replace = _fix_replace_paths(go_work_path, go_work.replace)
                     replacements.update({
-                        (r["Old"]["Path"], r["Old"].get("Version") or None): (r["New"]["Path"], r["New"].get("Version") or None)
-                        for r in go_work_json.get("Replace") or []
+                        (r.old.path, r.old.version): (r.new.path, r.new.version)
+                        for r in go_work_replace
                     })
-                    go_work_lines.extend([
-                        _format_replace(r)
-                        for r in go_work_json.get("Replace") or []
-                    ])
+                    go_work_lines.extend([_format_replace(r) for r in go_work_replace])
 
                 # Go keeps the workspace's checksums in <go.work file>.sum,
                 # so go.work.sum for the default name.
@@ -1106,25 +1099,9 @@ To correct this:
 
     return bazel_go_modules, required_mods, replacements, sums
 
-def _parse_go_mod_json(module_ctx, go_tool, go_env, go_mod_path):
-    watch(module_ctx, go_mod_path)
-    result = env_execute(module_ctx, [go_tool, "mod", "edit", "-json", "--", path_str(go_mod_path)], go_env)
-    if result.return_code != 0:
-        module_ctx.fail("parsing {}: {}".format(go_mod_path, result.stderr))
-        return None
-    return json.decode(result.stdout)
-
-def _parse_go_work_json(module_ctx, go_tool, go_env, go_work_path):
-    watch(module_ctx, go_work_path)
-    result = env_execute(module_ctx, [go_tool, "work", "edit", "-json", "--", path_str(go_work_path)], go_env)
-    if result.return_code != 0:
-        module_ctx.fail("parsing {}: {}".format(go_work_path, result.stderr))
-        return None
-    return json.decode(result.stdout)
-
-def _fix_replace_paths(go_mod_path, go_mod_json):
+def _fix_replace_paths(go_mod_path, replace):
     """
-    Edits go_mod_json so that relative replacement paths can be used in another directory
+    Makes relative replacement paths usable in another directory
 
     Works with either go.mod or go.work. Directory replacements are resolved
     relative to the file containing the directive before being stored or used
@@ -1132,45 +1109,47 @@ def _fix_replace_paths(go_mod_path, go_mod_json):
 
     Args:
         go_mod_path: path to the go.mod or go.work file containing the replace.
-        go_mod_json: mutable parsed JSON for that file. This is modified.
-    """
-    for replace in go_mod_json.get("Replace") or []:
-        if not replace["New"].get("Version") and not paths.is_absolute(replace["New"]["Path"]):
-            replace["New"]["Path"] = paths.normalize(paths.join(path_str(go_mod_path.dirname), replace["New"]["Path"]))
+        replace: list of replace directives from parse_go_mod or
+            parse_go_work.
 
-def _format_go_mod_json(go_mod_json):
+    Returns:
+        A list of replace directives with absolute directory paths.
+    """
+    fixed = []
+    for r in replace:
+        if r.new.version == None and not paths.is_absolute(r.new.path):
+            r = struct(
+                old = r.old,
+                new = struct(
+                    path = paths.normalize(paths.join(path_str(go_mod_path.dirname), r.new.path)),
+                    version = None,
+                ),
+            )
+        fixed.append(r)
+    return fixed
+
+def _format_go_mod_without_replace_or_exclude(go_mod):
+    """Formats a go.mod file parsed by parse_go_mod, dropping replace and exclude directives"""
     lines = [
-        "module {}".format(go_mod_json["Module"]["Path"]),
-        "go {}".format(go_mod_json["Go"]),
+        "module {}".format(go_mod.module.path),
+        "go {}".format(go_mod.go),
     ]
     lines.extend([
-        "require {} {}{}".format(
-            r["Path"],
-            r["Version"],
-            " //indirect" if r.get("Indirect", False) else "",
-        )
-        for r in go_mod_json.get("Require") or []
-    ])
-    lines.extend([
-        _format_replace(r)
-        for r in go_mod_json.get("Replace") or []
-    ])
-    lines.extend([
-        "exclude {} {}".format(e["Path"], e["Version"])
-        for e in go_mod_json.get("Exclude") or []
+        "require {} {}{}".format(r.path, r.version, " //indirect" if r.indirect else "")
+        for r in go_mod.require
     ])
     return "\n".join(lines)
 
 def _format_replace(r):
-    """Formats a replace directive parsed by 'go mod edit -json' or 'go work edit -json'"""
+    """Formats a replace directive parsed by parse_go_mod or parse_go_work"""
 
     # Only the new path may be a file system path that needs quoting. Module
     # paths and versions can't contain spaces, quotes, or comment markers.
     return "replace {}{} => {}{}".format(
-        r["Old"]["Path"],
-        " " + r["Old"]["Version"] if "Version" in r["Old"] else "",
-        _modfile_token(r["New"]["Path"]),
-        " " + r["New"]["Version"] if "Version" in r["New"] else "",
+        r.old.path,
+        " " + r.old.version if r.old.version != None else "",
+        _modfile_token(r.new.path),
+        " " + r.new.version if r.new.version != None else "",
     )
 
 def _label_to_rel(label):
@@ -1625,9 +1604,9 @@ def _go_version(module_ctx, go_tool, go_env):
     The last form was printed by development builds before Go 1.25.
 
     Returns:
-        a (version string, parsed version) tuple, or None after calling
-        module_ctx.fail. The version string has no "go" prefix and can be
-        used in a go directive, like "1.27rc3". For development versions
+        a version string, or None after calling module_ctx.fail. The version
+        string has no "go" prefix and can be used in a go directive, like
+        "1.27rc3". For development versions
         like "1.28-devel_abc123", which are not valid in go directives, it
         is only the numeric part, like "1.28", which is what Go itself uses
         as the version of such a toolchain.
@@ -1648,10 +1627,9 @@ def _go_version(module_ctx, go_tool, go_env):
         module_ctx.fail("could not parse output of 'go version': {}".format(output.strip()))
         return None
     version_str = toolchain[len("go"):]
-    version = _parse_go_version(version_str)
     if "-" in version_str:
-        version_str = ".".join([str(n) for n in version])
-    return version_str, version
+        version_str = ".".join([str(n) for n in _parse_go_version(version_str)])
+    return version_str
 
 def _parse_go_version(v):
     """

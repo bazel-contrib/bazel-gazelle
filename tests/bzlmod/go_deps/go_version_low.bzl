@@ -25,11 +25,6 @@ TEST = r"""
   "files": {
     "./go_version_low/go.mod": "module example.com/go_version_low\n\ngo 1.9999rc3\n"
   },
-  "executions": {
-    "main": {
-      "go mod edit -json -- ./go_version_low/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/go_version_low\"\n\t},\n\t\"Go\": \"1.9999rc3\",\n\t\"Require\": null,\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n"
-    }
-  },
   "want": {
     "main": {
       "fail": [

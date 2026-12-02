@@ -40,13 +40,6 @@ TEST = r"""
     "./workspace_mvs_pruning/mod_b/go.mod": "module example.com/mod_b\n\ngo 1.24.0\n\nrequire golang.org/x/mod v0.31.0\n",
     "./workspace_mvs_pruning/mod_b/go.sum": "golang.org/x/mod v0.31.0 h1:HaW9xtz0+kOcWKwli0ZXy79Ix+UW/vOfmWI5QVd2tgI=\ngolang.org/x/mod v0.31.0/go.mod h1:43JraMp9cGx1Rx3AqioxrbrhNsLl2l/iNAvuBkrezpg=\n"
   },
-  "executions": {
-    "main": {
-      "go mod edit -json -- ./workspace_mvs_pruning/mod_a/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/mod_a\"\n\t},\n\t\"Go\": \"1.25.0\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"golang.org/x/text\",\n\t\t\t\"Version\": \"v0.35.0\"\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go mod edit -json -- ./workspace_mvs_pruning/mod_b/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/mod_b\"\n\t},\n\t\"Go\": \"1.24.0\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"golang.org/x/mod\",\n\t\t\t\"Version\": \"v0.31.0\"\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go work edit -json -- ./workspace_mvs_pruning/go.work": "{\n\t\"Go\": \"1.25.0\",\n\t\"Use\": [\n\t\t{\n\t\t\t\"DiskPath\": \"./mod_a\"\n\t\t},\n\t\t{\n\t\t\t\"DiskPath\": \"./mod_b\"\n\t\t}\n\t],\n\t\"Replace\": null\n}\n"
-    }
-  },
   "want": {
     "main": {
       "repos": [
