@@ -16,35 +16,26 @@ limitations under the License.
 
 package build
 
+import (
+	"github.com/bazel-contrib/buildtools/v10/build"
+)
+
 // GetParamName extracts the param name from an item of function params.
+//
+// Deprecated: Use github.com/bazel-contrib/buildtools/v10/build.GetParamName instead.
+//
+//go:fix inline
 func GetParamName(param Expr) (name, op string) {
-	ident, op := GetParamIdent(param)
-	if ident == nil {
-		return "", ""
-	}
-	return ident.Name, op
+	return build.GetParamName(param)
 }
 
 // GetParamIdent extracts the param identifier from an item of function params.
+//
+// Deprecated: Use github.com/bazel-contrib/buildtools/v10/build.GetParamIdent instead.
+//
+//go:fix inline
 func GetParamIdent(param Expr) (ident *Ident, op string) {
-	switch param := param.(type) {
-	case *Ident:
-		return param, ""
-	case *TypedIdent:
-		return param.Ident, ""
-	case *AssignExpr:
-		// keyword parameter
-		return GetParamIdent(param.LHS)
-	case *UnaryExpr:
-		// *args, **kwargs, or *
-		if param.X == nil {
-			// An asterisk separating position and keyword-only arguments
-			break
-		}
-		ident, _ := GetParamIdent(param.X)
-		return ident, param.Op
-	}
-	return nil, ""
+	return build.GetParamIdent(param)
 }
 
 // GetTypes returns the list of types defined by the a given expression.
@@ -52,30 +43,19 @@ func GetParamIdent(param Expr) (ident *Ident, op string) {
 //
 // List[tuple[bool, int]] should return [List, Tuple, bool, int]
 // str should return str
+//
+// Deprecated: Use github.com/bazel-contrib/buildtools/v10/build.GetTypes instead.
+//
+//go:fix inline
 func GetTypes(t Expr) []string {
-	switch t := t.(type) {
-	case *TypedIdent:
-		return GetTypes(t.Type)
-	case *Ident:
-		return []string{t.Name}
-	case *DefStmt:
-		ret := GetTypes(t.Type)
-		params := make([]string, 0)
-		for _, p := range t.Params {
-			params = append(params, GetTypes(p)...)
-		}
-		return append(ret, params...)
-	case *IndexExpr:
-		left := GetTypes(t.X)
-		right := GetTypes(t.Y)
-		return append(left, right...)
-	case *DotExpr:
-		// Special handling for skylark-rust interpreter, types are referred to by a `.type` suffix
-		if t.Name == "type" {
-			return GetTypes(t.X)
-		}
-		return []string{}
-	default:
-		return []string{}
-	}
+	return build.GetTypes(t)
+}
+
+// IsMultiLine returns whether an Expr is multiline or not.
+//
+// Deprecated: Use github.com/bazel-contrib/buildtools/v10/build.IsMultiLine instead.
+//
+//go:fix inline
+func IsMultiLine(param Expr) bool {
+	return build.IsMultiLine(param)
 }
