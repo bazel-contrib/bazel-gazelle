@@ -25,8 +25,8 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/resolve"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 	"github.com/bazelbuild/bazel-gazelle/repo"
-	bzl "github.com/bazelbuild/buildtools/build"
 	"golang.org/x/tools/go/vcs"
 )
 

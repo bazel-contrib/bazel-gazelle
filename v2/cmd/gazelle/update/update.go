@@ -47,9 +47,9 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/resolve"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
 	"github.com/bazel-contrib/bazel-gazelle/v2/walk"
+	"github.com/bazel-contrib/buildtools/v10/build"
 	"github.com/bazelbuild/bazel-gazelle/repo"
 	walkv1 "github.com/bazelbuild/bazel-gazelle/walk"
-	"github.com/bazelbuild/buildtools/build"
 )
 
 // updateConfig holds configuration information needed to run the fix and

@@ -21,9 +21,9 @@ import (
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/language"
-	"github.com/bazelbuild/bazel-gazelle/language/proto"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
+	"github.com/bazelbuild/bazel-gazelle/language/proto"
 )
 
 func (*goLang) Fix(_ context.Context, args language.FixArgs) error {

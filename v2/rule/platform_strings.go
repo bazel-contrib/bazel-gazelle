@@ -19,7 +19,7 @@ import (
 	"sort"
 	"strings"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 // PlatformConstraint represents a constraint_setting target for a particular

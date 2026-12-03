@@ -10,7 +10,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//v2/rule",
-        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bazel_contrib_buildtools_v10//build",
     ],
 )
 
@@ -30,7 +30,7 @@ go_test(
         "//v2/config",
         "//v2/language",
         "//v2/rule",
-        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bazel_contrib_buildtools_v10//build",
         "@com_github_google_go_cmp//cmp",
     ],
 )
