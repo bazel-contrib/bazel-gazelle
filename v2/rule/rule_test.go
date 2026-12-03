@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 // This file contains tests for File, Load, Rule, and related functions.

@@ -9,7 +9,7 @@ go_library(
         "//internal/wspace",
         "//label",
         "//pathtools",
-        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bazel_contrib_buildtools_v10//build",
     ],
 )
 

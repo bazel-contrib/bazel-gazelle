@@ -27,8 +27,8 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/resolve"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
 	"github.com/bazel-contrib/bazel-gazelle/v2/walk"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 	"github.com/bazelbuild/bazel-gazelle/repo"
-	bzl "github.com/bazelbuild/buildtools/build"
 )
 
 func TestResolveProto(t *testing.T) {

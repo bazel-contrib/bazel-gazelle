@@ -23,7 +23,7 @@ import (
 	"path/filepath"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/label"
-	"github.com/bazelbuild/buildtools/build"
+	"github.com/bazel-contrib/buildtools/v10/build"
 )
 
 // ExtractModuleToApparentNameMapping collects the mapping of module names (e.g. "rules_go") to

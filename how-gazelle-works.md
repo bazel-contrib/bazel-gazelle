@@ -97,7 +97,7 @@ After the index is complete, Gazelle resolves dependencies for each generated ru
 
 ### Write
 
-At this point, Gazelle has made all necessary changes to `BUILD` files in memory. It then formats these files with [`build.Format`](https://pkg.go.dev/github.com/bazelbuild/buildtools/build#Format) and writes them back to disk or prints them, depending on the `-mode` flag (see [Flags](gazelle-reference.md#flags)).
+At this point, Gazelle has made all necessary changes to `BUILD` files in memory. It then formats these files with [`build.Format`](https://pkg.go.dev/github.com/bazel-contrib/buildtools/v10/build#Format) and writes them back to disk or prints them, depending on the `-mode` flag (see [Flags](gazelle-reference.md#flags)).
 
 ## Extensions
 
@@ -138,7 +138,7 @@ gazelle_binary(
 
 ## Manipulating the syntax tree
 
-Gazelle uses the [`build` package](https://pkg.go.dev/github.com/bazelbuild/buildtools/build) (from buildifier and buildozer) to parse, edit, and format `BUILD` files. This package provides a low-level interface to the syntax tree. For more convenient editing and merging, Gazelle provides its own [`merger`](https://pkg.go.dev/github.com/bazel-contrib/bazel-gazelle/v2/merger) and [`rule`](https://pkg.go.dev/github.com/bazel-contrib/bazel-gazelle/v2/rule) packages.
+Gazelle uses the [`build` package](https://pkg.go.dev/github.com/bazel-contrib/buildtools/v10/build) (from buildifier and buildozer) to parse, edit, and format `BUILD` files. This package provides a low-level interface to the syntax tree. For more convenient editing and merging, Gazelle provides its own [`merger`](https://pkg.go.dev/github.com/bazel-contrib/bazel-gazelle/v2/merger) and [`rule`](https://pkg.go.dev/github.com/bazel-contrib/bazel-gazelle/v2/rule) packages.
 
 The `rule` package lets extensions create, update, and delete "rules" (which become call expressions in the underlying syntax tree) and read or write their attributes using simple values rather than syntax tree nodes. For example, an extension can create a new rule as follows:
 
