@@ -31,7 +31,7 @@ load("@io_bazel_rules_go//go:deps.bzl", "go_register_nogo", "go_register_toolcha
 
 go_rules_dependencies()
 
-go_register_toolchains(version = "1.24.12")
+go_register_toolchains(version = "1.26.11")
 
 go_register_nogo(
     excludes = [

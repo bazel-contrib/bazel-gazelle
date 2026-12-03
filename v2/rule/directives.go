@@ -21,7 +21,7 @@ import (
 	"os"
 	"regexp"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 // Directive is a key-value pair extracted from a top-level comment in

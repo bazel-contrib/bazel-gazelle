@@ -32,11 +32,11 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	gzflag "github.com/bazel-contrib/bazel-gazelle/v2/flag"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 	"github.com/bazelbuild/bazel-gazelle/internal/module"
 	"github.com/bazelbuild/bazel-gazelle/internal/version"
 	"github.com/bazelbuild/bazel-gazelle/language/proto"
 	"github.com/bazelbuild/bazel-gazelle/repo"
-	bzl "github.com/bazelbuild/buildtools/build"
 	"golang.org/x/mod/modfile"
 )
 

@@ -92,7 +92,7 @@ go_test(
         "//v2/rule",
         "//v2/testtools",
         "//v2/walk",
-        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bazel_contrib_buildtools_v10//build",
     ],
 )
 

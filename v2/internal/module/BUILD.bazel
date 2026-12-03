@@ -9,7 +9,7 @@ go_library(
     visibility = ["//v2:__subpackages__"],
     deps = [
         "//v2/label",
-        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bazel_contrib_buildtools_v10//build",
     ],
 )
 

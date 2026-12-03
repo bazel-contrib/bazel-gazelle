@@ -21,7 +21,7 @@ import (
 	"reflect"
 	"testing"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 func TestParseDirectives(t *testing.T) {
