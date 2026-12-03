@@ -26,6 +26,7 @@ go_library(
 go_test(
     name = "rule_test",
     srcs = [
+        "buildtools_v1_test.go",
         "directives_test.go",
         "merge_test.go",
         "rule_test.go",
@@ -36,6 +37,7 @@ go_test(
     deps = [
         "//v2/label",
         "@com_github_bazel_contrib_buildtools_v10//build",
+        "@com_github_bazelbuild_buildtools//build",
         "@com_github_google_go_cmp//cmp",
     ],
 )
@@ -45,6 +47,7 @@ filegroup(
     testonly = True,
     srcs = [
         "BUILD.bazel",
+        "buildtools_v1_test.go",
         "directives.go",
         "directives_test.go",
         "expr.go",
