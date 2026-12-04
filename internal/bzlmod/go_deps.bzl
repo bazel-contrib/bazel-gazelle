@@ -80,25 +80,28 @@ def go_deps_impl(module_ctx):
     if module_ctx.failed():
         return None
 
-    # TODO(#2512): enable FAST_IMPRECISE_MODE by default if the root Bazel
-    # module does not use go_deps.
-    version_selection_mode = config_tag.version_selection if config_tag else SLOW_CORRECT_MODE
-
     # Bazel only includes modules that use the extension in module_ctx.modules,
     # so the root module may be absent if only dependencies use go_deps. In
     # that case, there are no root requirements, config, or overrides.
     root_module_tags = root_module.tags.module if root_module else []
 
-    # Compute the environment based on the config tag and available go_sdks.
-    # These settings are persisted in @bazel_gazelle_go_repository_config for
-    # go_repository and @rules_go//go. Like the cache repo's go.env, they must
-    # not contain absolute paths: those differ between output bases and would
-    # defeat repository caching, and @rules_go//go would run with GOPATH and
-    # GOCACHE pointing into the output base.
-    cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
-    go_env = parse_go_env_file(module_ctx, cache_go_env_label)
+    if config_tag and config_tag.version_selection:
+        version_selection_mode = config_tag.version_selection
+    elif root_module and (root_module.tags.module or root_module.tags.from_file):
+        # Use 'go list -m' to select versions accurately.
+        version_selection_mode = SLOW_CORRECT_MODE
+    else:
+        # The root module doesn't use go_deps, so we're here because of a
+        # dependency, and Go might not be part of the build. Use Starlark
+        # version selection to avoid downloading the Go toolchain.
+        version_selection_mode = FAST_IMPRECISE_MODE
+
+    # go_env_overrides is explicit settings from go_deps.config. This gets
+    # passed to go_repository_config in both fast and slow mode. We apply
+    # it to the environment loaded below in slow mode too.
+    go_env_overrides = {}
     if config_tag:
-        go_env |= resolve_env(
+        go_env_overrides = resolve_env(
             module_ctx,
             direct = config_tag.go_env,
             inherit = config_tag.go_env_inherit,
@@ -111,23 +114,30 @@ def go_deps_impl(module_ctx):
             ],
         )
 
-    # Resolve GOROOT and the cache directories to run the go tool. 'go list -m'
-    # may download go.mod files and verify checksums, so like go_repository,
-    # pass the host's HTTP proxy and TLS settings through. Explicit settings
-    # from the cache repo and go_deps.config take precedence, and only go_env,
-    # which is free of host-specific paths, is persisted.
-    go_exec_env = host_network_env(module_ctx.os.environ) | resolve_go_env(module_ctx, go_env, cache_go_env_label)
-    go_tool = go_exec_env["GOROOT"] + "/bin/go" + executable_extension(module_ctx)
-
     if version_selection_mode == SLOW_CORRECT_MODE:
+        # Resolve GOROOT and the cache directories to run the go tool. 'go list -m'
+        # may download go.mod files and verify checksums, so like go_repository,
+        # pass the host's HTTP proxy and TLS settings through. Explicit settings
+        # from the cache repo and go_deps.config take precedence.
+        cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
+        go_exec_env = host_network_env(module_ctx.os.environ) | resolve_go_env(
+            module_ctx,
+            parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
+            cache_go_env_label,
+        )
+        go_tool = go_exec_env["GOROOT"] + "/bin/go" + executable_extension(module_ctx)
         watch(module_ctx, go_tool)
         go_version_str = _go_version(module_ctx, go_tool, go_exec_env)
-        if go_version_str == None:
+        if module_ctx.failed():
             return None
     else:
-        # The version is only written to the synthetic workspace files, which
-        # aren't needed in this mode. Avoid running the go tool.
-        go_version_str = "1.24"
+        # Don't read the cache repo's go.env in fast mode: go_repository_cache
+        # runs 'go env', which forces the Go SDK to be downloaded. In fast mode,
+        # we want to avoid downloading the Go SDK unless Go is actually part of
+        # the build.
+        go_exec_env = None
+        go_tool = None
+        go_version_str = "1.24"  # dummy version, for synthetic go.work, not used
 
     # Create a scratch Go workspace (with a synthetic go.work and go.mod file)
     # expressing constraints from go_deps tags, linking with go.mod files
@@ -147,7 +157,7 @@ def go_deps_impl(module_ctx):
     if version_selection_mode == SLOW_CORRECT_MODE:
         # Download the .mod files that 'go list -m' is likely to need with Bazel's
         # downloader, so they can be mirrored and cached like other external files.
-        download_dir, new_sha256 = download_mod_files(module_ctx, go_env, required_mod_files)
+        download_dir, new_sha256 = download_mod_files(module_ctx, go_exec_env, required_mod_files)
         if module_ctx.failed():
             return None
         list_env = go_exec_env | {"GOPROXY": _file_url(download_dir) + "," + go_exec_env["GOPROXY"]}
@@ -173,7 +183,7 @@ def go_deps_impl(module_ctx):
             if required_mod_file(m.importpath, m.version) not in required_mod_files and
                m.need_go_mod
         }
-        _, new_sha256 = download_mod_files(module_ctx, go_env, required_mod_files_missing)
+        _, new_sha256 = download_mod_files(module_ctx, go_exec_env, required_mod_files_missing)
         required_mod_files.update(new_sha256)
 
         # Find sums for selected modules that have a sum at some other version.
@@ -338,7 +348,7 @@ def go_deps_impl(module_ctx):
             )
             for path in go_modules
         }),
-        go_env = go_env,
+        go_env_overrides = go_env_overrides,
         dep_files = sorted([
             info.go_mod_label.package + "/" + info.go_mod_label.name if info.go_mod_label.package else info.go_mod_label.name
             for info in bazel_go_modules.values()
@@ -2053,10 +2063,12 @@ _config_tag = tag_class(
             requirements and possibly more (see https://go.dev/ref/mod#graph-pruning).
             "fast_imprecise" only considers direct requirements from 'module' tags
             and go.mod files referenced by 'from_file' directives. "fast_imprecise"
-            may select lower versions of modules than Go does.
+            may select lower versions of modules than Go does, but it does not need
+            a Go toolchain. If unset, "slow_correct" is used if the root module has
+            'module' or 'from_file' tags, and "fast_imprecise" is used otherwise.
             """,
-            values = [SLOW_CORRECT_MODE, FAST_IMPRECISE_MODE],
-            default = SLOW_CORRECT_MODE,
+            values = ["", SLOW_CORRECT_MODE, FAST_IMPRECISE_MODE],
+            default = "",
         ),
     },
 )

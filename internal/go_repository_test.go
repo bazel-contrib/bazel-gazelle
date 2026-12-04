@@ -90,7 +90,7 @@ def _repos(ctx):
         module_names = {},
         prefix_dirs = {},
         build_naming_conventions = {},
-        go_env = {},
+        go_env_overrides = {},
         tool_targets = {},
     )
     go_repository(
