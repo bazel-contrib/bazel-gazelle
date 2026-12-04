@@ -41,13 +41,6 @@ TEST = r"""
     "./work_mixed_direct/use_indirect/go.mod": "module example.com/use_indirect\n\ngo 1.24.12\n\nrequire golang.org/x/mod v0.40.0 // indirect\n",
     "./work_mixed_direct/use_indirect/go.sum": "golang.org/x/mod v0.39.0 h1:UF5zwQdCRRUpHfyPwr7d4UrGiVeldIsogtzWVnczL74=\ngolang.org/x/mod v0.39.0/go.mod h1:bvIbwjQ0HUFFf5AKukeeYQG4ZBUG9yxQbR9aEweIwYY=\ngolang.org/x/mod v0.40.0 h1:hUv+3cXcdRHz08UmSiOob7sadHig73uo5bkXxQ/tvUs=\ngolang.org/x/mod v0.40.0/go.mod h1:0/weTWkPWGBikyTWAX3dkjVztMmBA5hM0DH6BElSupE=\n"
   },
-  "executions": {
-    "main": {
-      "go mod edit -json -- ./work_mixed_direct/use_direct/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/use_direct\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"golang.org/x/mod\",\n\t\t\t\"Version\": \"v0.39.0\"\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go mod edit -json -- ./work_mixed_direct/use_indirect/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/use_indirect\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"golang.org/x/mod\",\n\t\t\t\"Version\": \"v0.40.0\",\n\t\t\t\"Indirect\": true\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go work edit -json -- ./work_mixed_direct/go.work": "{\n\t\"Go\": \"1.24.12\",\n\t\"Use\": [\n\t\t{\n\t\t\t\"DiskPath\": \"use_direct\"\n\t\t},\n\t\t{\n\t\t\t\"DiskPath\": \"./use_indirect/\"\n\t\t}\n\t],\n\t\"Replace\": null\n}\n"
-    }
-  },
   "want": {
     "main": {
       "repos": [

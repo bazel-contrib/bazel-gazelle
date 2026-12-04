@@ -49,11 +49,6 @@ TEST = r"""
     "./mvs_test/go.mod": "module example.com/mvs_test\n\ngo 1.24.12\n\nrequire golang.org/x/sync v0.3.0\n",
     "./mvs_test/go.sum": "golang.org/x/sync v0.3.0 h1:ftCYgMx6zT/asHUrPw8BLLscYtGznsLAnjq5RH9P66E=\ngolang.org/x/sync v0.3.0/go.mod h1:FU7BRWz2tNW+3quACPkgCx/L+uEAv1htQ0V83Z9Rj+Y=\n"
   },
-  "executions": {
-    "main": {
-      "go mod edit -json -- ./mvs_test/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/mvs_test\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"golang.org/x/sync\",\n\t\t\t\"Version\": \"v0.3.0\"\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n"
-    }
-  },
   "want": {
     "main": {
       "print": [

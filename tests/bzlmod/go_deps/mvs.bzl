@@ -57,8 +57,7 @@ TEST = r"""
   },
   "executions": {
     "main": {
-      "go list -m -json all": "{\n\t\"Path\": \"example.com/mvs_test\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps/mod/mvs_test\",\n\t\"GoMod\": \"/test/go_deps/mod/mvs_test/go.mod\",\n\t\"GoVersion\": \"1.24.12\"\n}\n{\n\t\"Path\": \"go_deps_module_tags\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps\",\n\t\"GoMod\": \"/test/go_deps/go.mod\",\n\t\"GoVersion\": \"1.24.12\"\n}\n{\n\t\"Path\": \"golang.org/x/sync\",\n\t\"Version\": \"v0.11.0\",\n\t\"Time\": \"0001-01-01T00:00:00Z\",\n\t\"GoMod\": \"/gomodcache/cache/download/golang.org/x/sync/@v/v0.11.0.mod\",\n\t\"GoVersion\": \"1.18\",\n\t\"Sum\": \"h1:GGz8+XQP4FvTTrjZPzNKTMFtSXH80RAzG+5ghFPgK9w=\"\n}\n",
-      "go mod edit -json -- ./mvs_test/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/mvs_test\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"golang.org/x/sync\",\n\t\t\t\"Version\": \"v0.3.0\"\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n"
+      "go list -m -json all": "{\n\t\"Path\": \"example.com/mvs_test\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps/mod/mvs_test\",\n\t\"GoMod\": \"/test/go_deps/mod/mvs_test/go.mod\",\n\t\"GoVersion\": \"1.24.12\"\n}\n{\n\t\"Path\": \"go_deps_module_tags\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps\",\n\t\"GoMod\": \"/test/go_deps/go.mod\",\n\t\"GoVersion\": \"1.24.12\"\n}\n{\n\t\"Path\": \"golang.org/x/sync\",\n\t\"Version\": \"v0.11.0\",\n\t\"Time\": \"0001-01-01T00:00:00Z\",\n\t\"GoMod\": \"/gomodcache/cache/download/golang.org/x/sync/@v/v0.11.0.mod\",\n\t\"GoVersion\": \"1.18\",\n\t\"Sum\": \"h1:GGz8+XQP4FvTTrjZPzNKTMFtSXH80RAzG+5ghFPgK9w=\"\n}\n"
     }
   },
   "want": {

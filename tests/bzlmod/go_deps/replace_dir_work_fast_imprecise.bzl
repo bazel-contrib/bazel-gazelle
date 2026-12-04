@@ -38,12 +38,6 @@ TEST = r"""
     "./replace_dir_work/go.work": "go 1.24.12\n\nuse .\n\nreplace golang.org/x/mod v0.40.0 =\u003e ./mod_replaced\n\nreplace example.com/spaced v1.0.0 =\u003e \"./dir with space\"\n",
     "./replace_dir_work/mod_replaced/go.mod": "module golang.org/x/mod\n\ngo 1.24.12\n"
   },
-  "executions": {
-    "main": {
-      "go mod edit -json -- ./replace_dir_work/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/replace_dir_mod\"\n\t},\n\t\"Go\": \"1.24.12\",\n\t\"Require\": [\n\t\t{\n\t\t\t\"Path\": \"example.com/spaced\",\n\t\t\t\"Version\": \"v1.0.0\",\n\t\t\t\"Indirect\": true\n\t\t},\n\t\t{\n\t\t\t\"Path\": \"golang.org/x/mod\",\n\t\t\t\"Version\": \"v0.40.0\",\n\t\t\t\"Indirect\": true\n\t\t}\n\t],\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go work edit -json -- ./replace_dir_work/go.work": "{\n\t\"Go\": \"1.24.12\",\n\t\"Use\": [\n\t\t{\n\t\t\t\"DiskPath\": \".\"\n\t\t}\n\t],\n\t\"Replace\": [\n\t\t{\n\t\t\t\"Old\": {\n\t\t\t\t\"Path\": \"golang.org/x/mod\",\n\t\t\t\t\"Version\": \"v0.40.0\"\n\t\t\t},\n\t\t\t\"New\": {\n\t\t\t\t\"Path\": \"./mod_replaced\"\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"Old\": {\n\t\t\t\t\"Path\": \"example.com/spaced\",\n\t\t\t\t\"Version\": \"v1.0.0\"\n\t\t\t},\n\t\t\t\"New\": {\n\t\t\t\t\"Path\": \"./dir with space\"\n\t\t\t}\n\t\t}\n\t]\n}\n"
-    }
-  },
   "want": {
     "main": {
       "repos": [

@@ -36,10 +36,7 @@ TEST = r"""
   },
   "executions": {
     "main": {
-      "go list -m -json all": "{\n\t\"Path\": \"example.com/config_prefix_dirs\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps/mod/config_prefix_dirs\",\n\t\"GoMod\": \"/test/go_deps/mod/config_prefix_dirs/go.mod\",\n\t\"GoVersion\": \"1.25.0\"\n}\n{\n\t\"Path\": \"example.com/config_prefix_dirs/v2\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps/mod/config_prefix_dirs/v2\",\n\t\"GoMod\": \"/test/go_deps/mod/config_prefix_dirs/v2/go.mod\",\n\t\"GoVersion\": \"1.25.0\"\n}\n{\n\t\"Path\": \"go_deps_module_tags\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps\",\n\t\"GoMod\": \"/test/go_deps/go.mod\",\n\t\"GoVersion\": \"1.24.12\"\n}\n",
-      "go mod edit -json -- ./config_prefix_dirs/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/config_prefix_dirs\"\n\t},\n\t\"Go\": \"1.25.0\",\n\t\"Require\": null,\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go mod edit -json -- ./config_prefix_dirs/v2/go.mod": "{\n\t\"Module\": {\n\t\t\"Path\": \"example.com/config_prefix_dirs/v2\"\n\t},\n\t\"Go\": \"1.25.0\",\n\t\"Require\": null,\n\t\"Exclude\": null,\n\t\"Replace\": null,\n\t\"Retract\": null,\n\t\"Tool\": null,\n\t\"Ignore\": null\n}\n",
-      "go work edit -json -- ./config_prefix_dirs/go.work": "{\n\t\"Go\": \"1.25.0\",\n\t\"Use\": [\n\t\t{\n\t\t\t\"DiskPath\": \".\"\n\t\t},\n\t\t{\n\t\t\t\"DiskPath\": \"./v2\"\n\t\t}\n\t],\n\t\"Replace\": null\n}\n"
+      "go list -m -json all": "{\n\t\"Path\": \"example.com/config_prefix_dirs\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps/mod/config_prefix_dirs\",\n\t\"GoMod\": \"/test/go_deps/mod/config_prefix_dirs/go.mod\",\n\t\"GoVersion\": \"1.25.0\"\n}\n{\n\t\"Path\": \"example.com/config_prefix_dirs/v2\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps/mod/config_prefix_dirs/v2\",\n\t\"GoMod\": \"/test/go_deps/mod/config_prefix_dirs/v2/go.mod\",\n\t\"GoVersion\": \"1.25.0\"\n}\n{\n\t\"Path\": \"go_deps_module_tags\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps\",\n\t\"GoMod\": \"/test/go_deps/go.mod\",\n\t\"GoVersion\": \"1.24.12\"\n}\n"
     }
   },
   "want": {

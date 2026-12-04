@@ -26,11 +26,6 @@ TEST = r"""
   "files": {
     "./root/go.work": "go 1.24.12\n\nuse ../sibling\n"
   },
-  "executions": {
-    "main": {
-      "go work edit -json -- ./root/go.work": "{\n\t\"Go\": \"1.24.12\",\n\t\"Use\": [\n\t\t{\n\t\t\t\"DiskPath\": \"../sibling\"\n\t\t}\n\t],\n\t\"Replace\": null\n}\n"
-    }
-  },
   "want": {
     "main": {
       "fail": [

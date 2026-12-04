@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/bazelbuild/buildtools/build"
-	"golang.org/x/mod/modfile"
 )
 
 const normalizedGoListTime = "0001-01-01T00:00:00Z"
@@ -183,7 +182,7 @@ func convertDirToBzlWithGoEnv(dirPath, bzlPath string) error {
 	if err != nil {
 		return err
 	}
-	mainExecs, err := deriveExecutions(dirPath, files, goDepsWorkDir("", false), collectFromFileTags(parsed, false), mainDownloads, usesFastImprecise(parsed[rootName].tags, parsed[rootName].tagsDev))
+	mainExecs, err := deriveExecutions(dirPath, goDepsWorkDir("", false), mainDownloads, usesFastImprecise(parsed[rootName].tags, parsed[rootName].tagsDev))
 	if err != nil {
 		return err
 	}
@@ -198,7 +197,7 @@ func convertDirToBzlWithGoEnv(dirPath, bzlPath string) error {
 		if err != nil {
 			return err
 		}
-		isolateExecs, err := deriveExecutions(dirPath, files, goDepsWorkDir(name, true), collectFromFileTagsForModule(pm), isolateDownloads, usesFastImprecise(pm.tagsIsolate))
+		isolateExecs, err := deriveExecutions(dirPath, goDepsWorkDir(name, true), isolateDownloads, usesFastImprecise(pm.tagsIsolate))
 		if err != nil {
 			return err
 		}
@@ -676,88 +675,6 @@ func testCaseFromParsed(testName string, parsed map[string]*parsedModule, rootNa
 	}
 }
 
-func collectFromFileTags(parsed map[string]*parsedModule, isolated bool) []fromFileRef {
-	var refs []fromFileRef
-	for name, pm := range parsed {
-		var tagSets []tags
-		if isolated {
-			tagSets = []tags{pm.tagsIsolate}
-		} else {
-			tagSets = []tags{pm.tags, pm.tagsDev}
-		}
-		for _, ts := range tagSets {
-			for _, tag := range ts.FromFile {
-				refs = append(refs, fromFileRef{
-					moduleName: name,
-					tag:        tag,
-				})
-			}
-		}
-	}
-	return refs
-}
-
-func collectFromFileTagsForModule(pm *parsedModule) []fromFileRef {
-	var refs []fromFileRef
-	for _, tag := range pm.tagsIsolate.FromFile {
-		refs = append(refs, fromFileRef{moduleName: pm.name, tag: tag})
-	}
-	return refs
-}
-
-type fromFileRef struct {
-	moduleName string
-	tag        map[string]any
-}
-
-func expandFromFileRefs(files map[string]string, fromFileRefs []fromFileRef) ([]fromFileRef, error) {
-	expanded := append([]fromFileRef(nil), fromFileRefs...)
-	seenGoMod := map[string]bool{}
-	for _, ref := range fromFileRefs {
-		goWork, hasGoWork := ref.tag["go_work"].(string)
-		if !hasGoWork || goWork == "" {
-			continue
-		}
-		fileKey, err := labelToFileKey(goWork)
-		if err != nil {
-			return nil, err
-		}
-		content, ok := files[fileKey]
-		if !ok {
-			return nil, fmt.Errorf("missing go.work content for label %q (expected files[%q])", goWork, fileKey)
-		}
-		wf, err := modfile.ParseWork("go.work", []byte(content), nil)
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", fileKey, err)
-		}
-		for _, u := range wf.Use {
-			if !isRelativeUsePath(u.Path) {
-				continue
-			}
-			goModLabel, err := goModLabelFromGoWork(goWork, u.Path)
-			if err != nil {
-				return nil, err
-			}
-			if escapesModule(goModLabel) {
-				continue
-			}
-			goModPath, err := labelToFileKey(goModLabel)
-			if err != nil {
-				return nil, err
-			}
-			if seenGoMod[goModPath] {
-				continue
-			}
-			seenGoMod[goModPath] = true
-			expanded = append(expanded, fromFileRef{
-				moduleName: ref.moduleName,
-				tag:        map[string]any{"go_mod": goModLabel},
-			})
-		}
-	}
-	return expanded, nil
-}
-
 func usesFastImprecise(tagSets ...tags) bool {
 	for _, ts := range tagSets {
 		for _, config := range ts.Config {
@@ -769,15 +686,8 @@ func usesFastImprecise(tagSets ...tags) bool {
 	return false
 }
 
-func deriveExecutions(dirPath string, files map[string]string, workSubdir string, fromFileRefs []fromFileRef, downloads *modDownloadInputs, fastImprecise bool) (map[string]string, error) {
+func deriveExecutions(dirPath string, workSubdir string, downloads *modDownloadInputs, fastImprecise bool) (map[string]string, error) {
 	executions := map[string]string{}
-	expandedRefs, err := expandFromFileRefs(files, fromFileRefs)
-	if err != nil {
-		return nil, err
-	}
-	if err := appendDerivedGoEditExecutions(dirPath, files, expandedRefs, executions); err != nil {
-		return nil, err
-	}
 	if fastImprecise {
 		return executions, nil
 	}
@@ -981,47 +891,6 @@ func normalizeGoModDownloadOutput(stdout string) (string, error) {
 	return b.String(), nil
 }
 
-func appendDerivedGoEditExecutions(dirPath string, files map[string]string, fromFileRefs []fromFileRef, executions map[string]string) error {
-	seen := map[string]bool{}
-	for _, ref := range fromFileRefs {
-		goMod, hasGoMod := ref.tag["go_mod"].(string)
-		goWork, hasGoWork := ref.tag["go_work"].(string)
-		switch {
-		case hasGoMod && goMod != "":
-			path, err := labelToFileKey(goMod)
-			if err != nil {
-				return err
-			}
-			if seen[path] {
-				continue
-			}
-			seen[path] = true
-			command := "go mod edit -json -- " + path
-			stdout, err := runGoEditCommand(dirPath, "mod", path)
-			if err != nil {
-				return fmt.Errorf("%s: %w", command, err)
-			}
-			executions[command] = stdout
-		case hasGoWork && goWork != "":
-			path, err := labelToFileKey(goWork)
-			if err != nil {
-				return err
-			}
-			if seen[path] {
-				continue
-			}
-			seen[path] = true
-			command := "go work edit -json -- " + path
-			stdout, err := runGoEditCommand(dirPath, "work", path)
-			if err != nil {
-				return fmt.Errorf("%s: %w", command, err)
-			}
-			executions[command] = stdout
-		}
-	}
-	return nil
-}
-
 func appendGoListExecution(workDir, normalizeDir string, executions map[string]string) error {
 	goWork := filepath.Join(workDir, "go.work")
 	if _, err := os.Stat(goWork); err != nil {
@@ -1168,21 +1037,6 @@ func abs(path string) string {
 		return path
 	}
 	return filepath.ToSlash(p)
-}
-
-func runGoEditCommand(dirPath, subcommand, path string) (string, error) {
-	cmd, err := goCommand(dirPath, subcommand, "edit", "-json", "--", path)
-	if err != nil {
-		return "", err
-	}
-	out, err := cmd.Output()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			return "", fmt.Errorf("%s", strings.TrimSpace(string(exitErr.Stderr)))
-		}
-		return "", err
-	}
-	return string(out), nil
 }
 
 func collectDownloadsFromModcache(gomodcache string) (map[string]downloadEntry, error) {
