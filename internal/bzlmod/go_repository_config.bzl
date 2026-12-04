@@ -15,7 +15,7 @@
 """go_repository_config internal repo rule, used by go_deps"""
 
 load("//internal:common.bzl", "repository_config_input_path")
-load("//internal:env.bzl", "write_go_env_file")
+load("//internal:env.bzl", "parse_go_env_file", "write_go_env_file")
 
 def _import_path_prefixes(importpath):
     """Returns importpath and its slash-delimited prefixes, shortest first."""
@@ -134,16 +134,24 @@ def _go_repository_config_impl(ctx):
     # when the matching records change, including renames and naming conventions.
     for prefix, indices in repository_config_inputs(ctx.attr.repo_names).items():
         ctx.file(repository_config_input_path(prefix), "\n".join([lines[i] for i in indices]))
-    write_go_env_file(ctx, ctx.attr.go_env)
+
+    # Merge explicit settings from go_deps.config over the environment computed
+    # by go_repository_cache. This is done here rather than in go_deps so that
+    # go_deps doesn't need the cache repo, which runs 'go env' and so forces
+    # the Go SDK to be downloaded, when Go might not be part of the build.
+    cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
+    go_env = parse_go_env_file(ctx, cache_go_env_label) | ctx.attr.go_env_overrides
+    write_go_env_file(ctx, go_env)
+
     ctx.file("BUILD.bazel", "exports_files(['WORKSPACE', 'config.json', 'go.env', 'go_env.bzl', 'go_tools.bzl'])")
-    ctx.file("go_env.bzl", content = "GO_ENV = " + repr(ctx.attr.go_env))
+    ctx.file("go_env.bzl", content = "GO_ENV = " + repr(go_env))
     ctx.file("go_tools.bzl", content = "GO_TOOLS = {{k: Label(v) for k, v in {}.items()}}".format(
         repr(ctx.attr.tool_targets),
     ))
 
     # For use by @rules_go//go.
     ctx.file("config.json", content = json.encode_indent({
-        "go_env": ctx.attr.go_env,
+        "go_env": go_env,
         "dep_files": ctx.attr.dep_files,
     }))
 
@@ -170,9 +178,11 @@ go_repository_config = repository_rule(
             mandatory = True,
             doc = "Map from repo name to 'build_naming_convention' setting for that repo",
         ),
-        "go_env": attr.string_dict(
-            mandatory = True,
-            doc = "Explicit settings for Go environment variables, from go_deps.config",
+        "go_env_overrides": attr.string_dict(
+            doc = """\
+Explicit settings for Go environment variables, from go_deps.config. These
+take precedence over settings in @bazel_gazelle_go_repository_cache//:go.env.
+""",
         ),
         "dep_files": attr.string_list(
             doc = "List go.mod files in the main Bazel module (just one?). @rules_go//go may run 'bazel mod tidy' when these change.",

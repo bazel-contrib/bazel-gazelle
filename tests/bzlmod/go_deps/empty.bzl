@@ -17,21 +17,10 @@ TEST = r"""
       "is_root": true
     }
   ],
-  "executions": {
-    "main": {
-      "go list -m -json all": "{\n\t\"Path\": \"go_deps_module_tags\",\n\t\"Main\": true,\n\t\"Dir\": \"/test/go_deps\",\n\t\"GoMod\": \"/test/go_deps/go.mod\",\n\t\"GoVersion\": \"1.24.12\"\n}\n"
-    }
-  },
   "want": {
     "main": {
       "repos": [
         {
-          "go_env": {
-            "GONOPROXY": "",
-            "GOPRIVATE": "",
-            "GOPROXY": "https://proxy.golang.org,direct",
-            "GOROOT_LABEL": "@go_sdk//:ROOT"
-          },
           "module_names": {},
           "name": "bazel_gazelle_go_repository_config",
           "repo_names": {},

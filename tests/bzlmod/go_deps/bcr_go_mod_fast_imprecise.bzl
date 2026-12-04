@@ -654,12 +654,10 @@ TEST = r"""
           ]
         },
         {
-          "go_env": {
+          "go_env_overrides": {
             "GONOPROXY": "example.com/*",
             "GONOSUMDB": "example.com/*",
-            "GOPRIVATE": "example.com/*",
-            "GOPROXY": "https://proxy.golang.org,direct",
-            "GOROOT_LABEL": "@go_sdk//:ROOT"
+            "GOPRIVATE": "example.com/*"
           },
           "name": "bazel_gazelle_go_repository_config"
         }
