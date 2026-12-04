@@ -260,7 +260,7 @@ def _parse_directive(state, directive, tokens, comment, path, line_no):
         state["require"].append(struct(
             path = tokens[0],
             version = tokens[1],
-            indirect = comment == "indirect",
+            indirect = comment != None and (comment == "indirect" or comment.startswith("indirect;")),
         ))
     elif directive == "exclude":
         if len(tokens) != 2:

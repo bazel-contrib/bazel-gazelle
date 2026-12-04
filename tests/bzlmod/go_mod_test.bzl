@@ -16,6 +16,8 @@ github.com/bmatcuk/doublestar/v4 v4.0.2 // indirect
 	// some comment
 	`golang.org/x/tools` "v0.1.11" // foobar
 	github.com/go-fsnotify/fsnotify v1.5.4
+	golang.org/x/mod v0.39.0 // indirect; tagx:ignore
+	golang.org/x/sync v0.22.0 // indirectly
 )
 
 replace github.com/go-fsnotify/fsnotify => github.com/fsnotify/fsnotify v1.4.2
@@ -44,6 +46,8 @@ _EXPECTED_GO_MOD_PARSE_RESULT = struct(
         struct(indirect = True, path = "github.com/bmatcuk/doublestar/v4", version = "v4.0.2"),
         struct(indirect = False, path = "golang.org/x/tools", version = "v0.1.11"),
         struct(indirect = False, path = "github.com/go-fsnotify/fsnotify", version = "v1.5.4"),
+        struct(indirect = True, path = "golang.org/x/mod", version = "v0.39.0"),
+        struct(indirect = False, path = "golang.org/x/sync", version = "v0.22.0"),
         struct(indirect = True, path = "golang.org/x/sys", version = "v0.0.0-20220624220833-87e55d714810"),
     ],
     exclude = [
