@@ -675,15 +675,25 @@ func testCaseFromParsed(testName string, parsed map[string]*parsedModule, rootNa
 	}
 }
 
+// usesFastImprecise reports whether go_deps uses fast_imprecise version
+// selection for a root module with the given tags. Like go_deps, it defaults
+// to fast_imprecise unless the root module has module or from_file tags.
 func usesFastImprecise(tagSets ...tags) bool {
+	usesGoDeps := false
 	for _, ts := range tagSets {
 		for _, config := range ts.Config {
-			if config["version_selection"] == "fast_imprecise" {
+			switch config["version_selection"] {
+			case "fast_imprecise":
 				return true
+			case "slow_correct":
+				return false
 			}
 		}
+		if len(ts.Module) > 0 || len(ts.FromFile) > 0 {
+			usesGoDeps = true
+		}
 	}
-	return false
+	return !usesGoDeps
 }
 
 func deriveExecutions(dirPath string, workSubdir string, downloads *modDownloadInputs, fastImprecise bool) (map[string]string, error) {

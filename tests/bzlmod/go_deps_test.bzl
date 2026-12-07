@@ -9,6 +9,7 @@ load("//tests/bzlmod/go_deps:bcr_go_mod.bzl", BCR_GO_MOD_TEST = "TEST")
 load("//tests/bzlmod/go_deps:bcr_go_mod_fast_imprecise.bzl", BCR_GO_MOD_FAST_IMPRECISE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:build_naming_conventions.bzl", BUILD_NAMING_CONVENTIONS_TEST = "TEST")
 load("//tests/bzlmod/go_deps:check_direct_dependencies.bzl", CHECK_DIRECT_DEPENDENCIES_TEST = "TEST")
+load("//tests/bzlmod/go_deps:config_go_env_fast_imprecise.bzl", CONFIG_GO_ENV_FAST_IMPRECISE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:config_prefix_dirs.bzl", CONFIG_PREFIX_DIRS_TEST = "TEST")
 load("//tests/bzlmod/go_deps:debug_mode.bzl", DEBUG_MODE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:default_gazelle_overrides.bzl", DEFAULT_GAZELLE_OVERRIDES_TEST = "TEST")
@@ -77,6 +78,7 @@ _GO_DEPS_TEST_CASES = [
     BCR_GO_MOD_FAST_IMPRECISE_TEST,
     BCR_GO_MOD_TEST,
     CHECK_DIRECT_DEPENDENCIES_TEST,
+    CONFIG_GO_ENV_FAST_IMPRECISE_TEST,
     CONFIG_PREFIX_DIRS_TEST,
     DEBUG_MODE_TEST,
     DEFAULT_GAZELLE_OVERRIDES_TEST,
