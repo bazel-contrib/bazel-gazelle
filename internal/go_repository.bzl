@@ -190,6 +190,8 @@ def _go_repository_impl(ctx):
     elif ctx.attr.commit or ctx.attr.tag:
         # repository mode
         if ctx.attr.commit:
+            if not _is_full_commit_hash(ctx.attr.commit):
+                fail("commit must be a full 40- or 64-character hex commit hash, got %r" % ctx.attr.commit, "commit")
             rev = ctx.attr.commit
             rev_key = "commit"
             reproducible = True
@@ -458,6 +460,14 @@ repo(
     else:
         return None
 
+def _is_full_commit_hash(s):
+    if len(s) != 40 and len(s) != 64:
+        return False
+    for c in s.elems():
+        if c not in "0123456789abcdefABCDEF":
+            return False
+    return True
+
 def _generate_package_info(*, importpath, version, sum):
     package_name = importpath
 
@@ -535,7 +545,8 @@ go_repository = repository_rule(
         # Attributes for a repository that should be checked out from VCS
         "commit": attr.string(
             doc = """If the repository is downloaded using a version control tool, this is the
-            commit or revision to check out. With git, this would be a sha1 commit id.
+            commit to check out. This must be a full SHA-1 or SHA-256 commit hash
+            (40 or 64 hex characters); abbreviated hashes are not accepted.
             `commit` and `tag` may not both be set.""",
         ),
         "tag": attr.string(
@@ -544,7 +555,7 @@ go_repository = repository_rule(
         ),
         "vcs": attr.string(
             default = "",
-            doc = """One of `"git"`, `"hg"`, `"svn"`, `"bzr"`.
+            doc = """One of `"git"` or `"hg"`. (`"svn"` and `"bzr"` are no longer supported.)
 
             The version control system to use. This is usually determined automatically,
             but it may be necessary to set this when `remote` is set and the VCS cannot

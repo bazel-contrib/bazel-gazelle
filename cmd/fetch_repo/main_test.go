@@ -17,7 +17,10 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/vcs"
@@ -100,10 +103,88 @@ func TestGetRepoRoot_error(t *testing.T) {
 			cmd:        "git",
 			importpath: "github.com/bazeltest/rules_go",
 		},
+		{
+			label:      "unsupported vcs",
+			remote:     "https://example.com/rules_go",
+			cmd:        "svn",
+			importpath: "github.com/bazeltest/rules_go",
+		},
 	} {
 		r, err := getRepoRoot(tc.remote, tc.cmd, tc.importpath)
 		if err == nil {
 			t.Errorf("[%s] expected error. Got %+v", tc.label, r)
 		}
+	}
+}
+
+func TestGetRepoRoot_discoveredScheme(t *testing.T) {
+	saved := repoRootForImportPath
+	defer func() { repoRootForImportPath = saved }()
+
+	for _, tc := range []struct {
+		repo    string
+		wantErr bool
+	}{
+		{repo: "https://example.com/repo"},
+		{repo: "http://example.com/repo"},
+		{repo: "git://example.com/repo"},
+		{repo: "ssh://git@example.com/repo"},
+		{repo: "git+ssh://git@example.com/repo"},
+		{repo: "file:///tmp/repo", wantErr: true},
+		{repo: "/tmp/repo", wantErr: true},
+		{repo: "ext::sh -c touch% /tmp/pwned", wantErr: true},
+		{repo: "fd::3", wantErr: true},
+		{repo: "ssh://-oProxyCommand=touch/repo", wantErr: true},
+	} {
+		repoRootForImportPath = func(importpath string, _ bool) (*vcs.RepoRoot, error) {
+			return &vcs.RepoRoot{VCS: vcs.ByCmd("git"), Repo: tc.repo, Root: importpath}, nil
+		}
+		_, err := getRepoRoot("", "", "example.com/repo")
+		if gotErr := err != nil; gotErr != tc.wantErr {
+			t.Errorf("%s: got error %v; want error %v", tc.repo, err, tc.wantErr)
+		}
+	}
+
+	// An explicit remote is trusted, whatever its scheme.
+	if _, err := getRepoRoot("file:///tmp/repo", "git", "example.com/repo"); err != nil {
+		t.Errorf("explicit file remote: %v", err)
+	}
+}
+
+func TestFetchRepoVerifiesCommit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	src := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = src
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %s: %v", strings.Join(args, " "), err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "pinned")
+	pinned := git("rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "other")
+	other := git("rev-parse", "HEAD")
+
+	// The pinned commit is checked out.
+	if err := fetchRepo(filepath.Join(t.TempDir(), "repo"), src, "git", "example.com/repo", pinned); err != nil {
+		t.Fatal(err)
+	}
+
+	// A default branch named like the pinned commit would be checked out
+	// instead of the commit. The fetch must fail.
+	git("checkout", "-q", "-b", pinned, other)
+	err := fetchRepo(filepath.Join(t.TempDir(), "repo"), src, "git", "example.com/repo", pinned)
+	if err == nil || !strings.Contains(err.Error(), "not the requested commit") {
+		t.Fatalf("got error %v; want error about the requested commit", err)
 	}
 }
