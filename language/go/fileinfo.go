@@ -237,6 +237,13 @@ func goFileInfo(path, srcdir string) fileInfo {
 	info := fileNameInfo(path)
 	source, err := os.ReadFile(info.path)
 	if err != nil {
+		if fi, statErr := os.Stat(info.path); statErr == nil && fi.IsDir() {
+			// A directory (or a symlink to one) whose name ends in ".go", like
+			// the bazel-<workspace> symlink when the workspace is named foo.go.
+			// go/build ignores these, so don't treat it as a source.
+			info.ext = unknownExt
+			return info
+		}
 		log.Printf("%s: error reading go file: %v", info.path, err)
 		return info
 	}
