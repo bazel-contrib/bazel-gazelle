@@ -228,6 +228,28 @@ func TestGoFileInfoFailure(t *testing.T) {
 
 }
 
+func TestGoFileInfoSymlinkToDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "target"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "bazel-repo.go"
+	path := filepath.Join(dir, name)
+	if err := os.Symlink("target", path); err != nil {
+		t.Skipf("symlinks not supported: %v", err)
+	}
+
+	got := goFileInfo(path, "")
+	want := fileInfo{
+		path: path,
+		name: name,
+		ext:  unknownExt,
+	}
+	if diff := cmp.Diff(want, got, fileInfoCmpOption); diff != "" {
+		t.Errorf("(-want, +got): %s", diff)
+	}
+}
+
 func TestCgo(t *testing.T) {
 	for _, tc := range []struct {
 		desc, source string
