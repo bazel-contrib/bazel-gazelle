@@ -190,10 +190,10 @@ func fileNameInfo(path_ string) fileInfo {
 	}
 
 	switch {
-	case n == 2 && IsKnownOS(segments[1]) && IsKnownArch(segments[0]):
+	case n == 2 && isFileNameOS(segments[1]) && IsKnownArch(segments[0]):
 		goos = segments[1]
 		goarch = segments[0]
-	case n >= 1 && IsKnownOS(segments[0]):
+	case n >= 1 && isFileNameOS(segments[0]):
 		goos = segments[0]
 	case n >= 1 && IsKnownArch(segments[0]):
 		goarch = segments[0]
@@ -207,6 +207,14 @@ func fileNameInfo(path_ string) fileInfo {
 		goos:   goos,
 		goarch: goarch,
 	}
+}
+
+// isFileNameOS reports whether goos is a GOOS value that go/build recognizes in
+// a file name suffix. Gazelle knows the "osx" and "qnx" platforms because
+// rules_go defines them, but they aren't GOOS values, so go/build builds
+// foo_osx.go and foo_qnx.go on every platform.
+func isFileNameOS(goos string) bool {
+	return goos != "osx" && goos != "qnx" && IsKnownOS(goos)
 }
 
 // otherFileInfo returns information about a non-.go file. It will parse

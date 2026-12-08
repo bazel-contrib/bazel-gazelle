@@ -149,6 +149,21 @@ func TestFileNameInfo(t *testing.T) {
 			},
 		},
 		{
+			"source with Bazel-only os",
+			"foo_osx.go",
+			fileInfo{
+				ext: goExt,
+			},
+		},
+		{
+			"source with Bazel-only os then goarch",
+			"foo_qnx_amd64.go",
+			fileInfo{
+				ext:    goExt,
+				goarch: "amd64",
+			},
+		},
+		{
 			"test with goos and goarch",
 			"foo_linux_amd64_test.go",
 			fileInfo{
