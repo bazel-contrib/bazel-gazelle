@@ -15,7 +15,7 @@
 """go_repository_config internal repo rule, used by go_deps"""
 
 load("//internal:common.bzl", "repository_config_input_path")
-load("//internal:env.bzl", "parse_go_env_file", "write_go_env_file")
+load("//internal:env.bzl", "parse_go_env_file", "runner_env_build", "write_go_env_file")
 
 def _import_path_prefixes(importpath):
     """Returns importpath and its slash-delimited prefixes, shortest first."""
@@ -143,7 +143,7 @@ def _go_repository_config_impl(ctx):
     go_env = parse_go_env_file(ctx, cache_go_env_label) | ctx.attr.go_env_overrides
     write_go_env_file(ctx, go_env)
 
-    ctx.file("BUILD.bazel", "exports_files(['WORKSPACE', 'config.json', 'go.env', 'go_env.bzl', 'go_tools.bzl'])")
+    ctx.file("BUILD.bazel", runner_env_build(["WORKSPACE", "config.json", "go.env", "go_env.bzl", "go_tools.bzl"]))
     ctx.file("go_env.bzl", content = "GO_ENV = " + repr(go_env))
     ctx.file("go_tools.bzl", content = "GO_TOOLS = {{k: Label(v) for k, v in {}.items()}}".format(
         repr(ctx.attr.tool_targets),
