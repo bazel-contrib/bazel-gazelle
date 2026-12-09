@@ -139,6 +139,12 @@ go_repository(
 )
 
 go_repository(
+    name = "errors_go_short_commit",
+    importpath = "github.com/pkg/errors",
+    commit = "30136e2",
+)
+
+go_repository(
     name = "errors_go_mod",
     importpath = "github.com/pkg/errors",
     version = "v0.8.1",
@@ -195,6 +201,16 @@ func TestExcludeDirective(t *testing.T) {
 		t.Fatal("Should not generate build files for @com_github_apex_log//handlers/...")
 	}
 	if !strings.Contains(err.Error(), "no targets found beneath 'handlers'") {
+		t.Fatal("Unexpected error:\n", err)
+	}
+}
+
+func TestShortCommitRejected(t *testing.T) {
+	err := bazel_testing.RunBazel("query", "--enable_workspace", "@errors_go_short_commit//:all")
+	if err == nil {
+		t.Fatal("expected error for abbreviated commit hash")
+	}
+	if !strings.Contains(err.Error(), "commit must be a full 40- or 64-character hex commit hash") {
 		t.Fatal("Unexpected error:\n", err)
 	}
 }
@@ -260,6 +276,11 @@ go_repository(
 
 go_repository(
     name = "errors_go_mod",
+    importpath = "github.com/pkg/errors",
+)
+
+go_repository(
+    name = "errors_go_short_commit",
     importpath = "github.com/pkg/errors",
 )
 
