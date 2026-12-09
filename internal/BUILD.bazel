@@ -14,6 +14,7 @@ go_test(
     ],
     data = ["//:all_files"],
     rundir = ".",
+    # TODO(#2272): Make these tests compatible with Bzlmod.
     # These tests use bazel_testing's WORKSPACE support, which was removed in
     # rules_go 0.63.0. With Bzlmod, the test is built against the rules_go
     # bazel_dep, which is newer, so only build it in WORKSPACE mode.

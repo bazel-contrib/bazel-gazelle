@@ -1,6 +1,6 @@
 module github.com/bazelbuild/bazel-gazelle
 
-go 1.24.12
+go 1.26.0
 
 require (
 	github.com/bazel-contrib/bazel-gazelle/v2 v2.0.0-beta.1
