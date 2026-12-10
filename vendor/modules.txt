@@ -3,6 +3,8 @@
 ## explicit; go 1.26.0
 # github.com/bazel-contrib/buildtools/v10 v10.2.0
 ## explicit; go 1.26.0
+# github.com/bazel-contrib/buildtools/v10 v10.3.0
+## explicit; go 1.26.0
 github.com/bazel-contrib/buildtools/v10/build
 github.com/bazel-contrib/buildtools/v10/labels
 github.com/bazel-contrib/buildtools/v10/tables
