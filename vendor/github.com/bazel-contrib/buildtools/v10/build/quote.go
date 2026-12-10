@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // unesc maps single-letter chars following \ to their actual values.
@@ -251,7 +252,8 @@ func IsCorrectEscaping(value string) bool {
 			continue
 		}
 
-		if ok := escapable[ch]; !ok {
+		// Only ASCII characters can be escaped, and escapable only covers bytes.
+		if ch >= utf8.RuneSelf || !escapable[ch] {
 			return false
 		}
 		escaped = false

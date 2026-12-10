@@ -1390,6 +1390,10 @@ func editOctals(f *File, _ *Rewriter) {
 		if !ok {
 			return
 		}
+		if strings.ContainsAny(l.Token, ".eE") {
+			// Floats such as 01.5 or 01e3 may have leading zeros, they are not octal.
+			return
+		}
 		if len(l.Token) > 1 && l.Token[0] == '0' && l.Token[1] >= '0' && l.Token[1] <= '9' {
 			l.Token = "0o" + l.Token[1:]
 		}
@@ -1421,7 +1425,16 @@ func editFloats(f *File, _ *Rewriter) {
 			// Invalid float, skip rewriting.
 			return
 		}
-		l.Token = parts[0] + "e" + strings.TrimLeft(parts[1], "0+")
+		exp := strings.TrimLeft(parts[1], "0+")
+		if exp == "" {
+			if !strings.Contains(parts[1], "0") {
+				// Invalid float without exponent digits, skip rewriting.
+				return
+			}
+			// An exponent of zero, such as in 1.5e0 or 1.5e+00, must keep its digit.
+			exp = "0"
+		}
+		l.Token = parts[0] + "e" + exp
 	})
 }
 
