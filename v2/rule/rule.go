@@ -33,8 +33,8 @@ import (
 	"sort"
 	"strings"
 
-	bzl "github.com/bazelbuild/buildtools/build"
-	bt "github.com/bazelbuild/buildtools/tables"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
+	bt "github.com/bazel-contrib/buildtools/v10/tables"
 )
 
 // File provides editing functionality for a build file. You can create a

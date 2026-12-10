@@ -8,7 +8,7 @@ common --check_direct_dependencies=off
 # Exclude vendored directories with build files to get 'bazel test //...' to
 # pass. We can't use .bazelignore because that leaks into the sandbox of
 # go_bazel_tests.
-common --deleted_packages=vendor/github.com/bazelbuild/rules_go/go/tools/internal/txtar,vendor/github.com/bazelbuild/rules_go/go/tools/bazel_testing,vendor/github.com/bazelbuild/rules_go/go/tools/bazel,vendor/github.com/bazelbuild/buildtools/build,vendor/github.com/bazelbuild/rules_go/go/runfiles,vendor/github.com/bazelbuild/buildtools/labels,vendor/github.com/bazelbuild/buildtools/tables
+common --deleted_packages=vendor/github.com/bazelbuild/rules_go/go/tools/internal/txtar,vendor/github.com/bazelbuild/rules_go/go/tools/bazel_testing,vendor/github.com/bazelbuild/rules_go/go/tools/bazel,vendor/github.com/bazel-contrib/buildtools/v10/build,vendor/github.com/bazelbuild/rules_go/go/runfiles,vendor/github.com/bazel-contrib/buildtools/v10/labels,vendor/github.com/bazel-contrib/buildtools/v10/tables
 
 common --enable_platform_specific_config
 # Workaround for https://github.com/bazelbuild/continuous-integration/issues/2269.

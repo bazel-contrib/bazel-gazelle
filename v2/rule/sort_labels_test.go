@@ -18,7 +18,7 @@ package rule
 import (
 	"testing"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 func sortAndFormat(t *testing.T, src string) string {

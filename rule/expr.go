@@ -18,7 +18,7 @@ package rule
 import (
 	v2 "github.com/bazel-contrib/bazel-gazelle/v2/rule"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 // MapExprStrings applies a function to string sub-expressions within e.

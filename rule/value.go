@@ -18,7 +18,7 @@ package rule
 import (
 	v2 "github.com/bazel-contrib/bazel-gazelle/v2/rule"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 // KeyValue represents a key-value pair. This gets converted into a
