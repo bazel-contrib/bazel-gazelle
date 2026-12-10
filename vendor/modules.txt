@@ -75,10 +75,6 @@ golang.org/x/tools/go/vcs
 ## explicit; go 1.22
 # google.golang.org/genproto/googleapis/rpc v0.0.0-20250106144421-5f5ef82da422
 ## explicit; go 1.22
-# google.golang.org/grpc v1.67.3
-## explicit; go 1.21
-# google.golang.org/grpc/cmd/protoc-gen-go-grpc v1.5.1
-## explicit; go 1.21
 # google.golang.org/protobuf v1.36.10
 ## explicit; go 1.23
 google.golang.org/protobuf
