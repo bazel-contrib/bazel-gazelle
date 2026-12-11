@@ -306,3 +306,69 @@ func TestMergeRules_SelectStringListValueWithExplicitEmptyList(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeRules_OpaqueCall(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	srcRule := rule.NewRule("go_library", "lib")
+	srcRule.SetAttr("deps", []string{"//a", "//b"})
+
+	dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(
+    name = "lib",
+    deps = ["//old"] + on_windows(["//win"], ["//other"]),
+)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRule := dstFile.Rules[0]
+
+	const want = `[
+    "//a",
+    "//b",
+] + on_windows(
+    ["//win"],
+    ["//other"],
+)`
+	// The second merge checks that the result is stable.
+	for _, pass := range []string{"first", "second"} {
+		if err := rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel"); err != nil {
+			t.Fatalf("%s MergeRules: %v", pass, err)
+		}
+		got := bzl.FormatString(dstRule.Attr("deps"))
+		if got != want {
+			t.Errorf("%s MergeRules: got %s; want %s", pass, got, want)
+		}
+	}
+}
+
+func TestMergeRules_GlobCallIsNotOpaque(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	for _, tc := range []struct {
+		name, call string
+		wantErr    bool
+	}{
+		{name: "glob", call: `glob(["*.go"])`, wantErr: true},
+		{name: "other call", call: `foo(["*.go"])`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcRule := rule.NewRule("go_library", "lib")
+			srcRule.SetAttr("deps", []string{"//a"})
+			dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = ["//old"] + `+tc.call+`)`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dstRule := dstFile.Rules[0]
+			want := `["//old"] + ` + tc.call
+			if !tc.wantErr {
+				want = "[\n    \"//a\",\n] + " + tc.call
+			}
+
+			err = rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("MergeRules error = %v; want error: %v", err, tc.wantErr)
+			}
+			if got := bzl.FormatString(dstRule.Attr("deps")); got != want {
+				t.Errorf("deps = %s; want %s", got, want)
+			}
+		})
+	}
+}

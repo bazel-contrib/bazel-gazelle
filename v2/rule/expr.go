@@ -211,6 +211,7 @@ func stringValue(e bzl.Expr) string {
 type platformStringsExprs struct {
 	generic            *bzl.ListExpr
 	os, arch, platform *bzl.DictExpr
+	opaque             []bzl.Expr
 }
 
 // extractPlatformStringsExprs matches an expression and attempts to extract
@@ -247,8 +248,15 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 
 		case *bzl.CallExpr:
 			x, ok := part.X.(*bzl.Ident)
-			if !ok || x.Name != "select" || len(part.List) != 1 {
-				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: callee other than select or wrong number of args")
+			if ok && x.Name == "glob" {
+				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: glob call")
+			}
+			if !ok || x.Name != "select" {
+				ps.opaque = append(ps.opaque, part)
+				continue
+			}
+			if len(part.List) != 1 {
+				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: wrong number of select args")
 			}
 			arg, ok := part.List[0].(*bzl.DictExpr)
 			if !ok {
@@ -294,6 +302,9 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 			*dict = arg
 		}
 	}
+	for i, j := 0, len(ps.opaque)-1; i < j; i, j = i+1, j-1 {
+		ps.opaque[i], ps.opaque[j] = ps.opaque[j], ps.opaque[i]
+	}
 	return ps, nil
 }
 
@@ -329,16 +340,21 @@ func makePlatformStringsExpr(ps platformStringsExprs) bzl.Expr {
 		parts = append(parts, makeSelect(ps.platform))
 	}
 
-	if len(parts) == 0 {
+	if len(parts) == 0 && len(ps.opaque) == 0 {
 		return nil
 	}
-	if len(parts) == 1 {
+	if len(parts) == 1 && len(ps.opaque) == 0 {
 		return parts[0]
 	}
+	if len(parts) > 0 {
+		forceMultiline(parts[0])
+		for _, part := range parts[1:] {
+			forceMultiline(part)
+		}
+	}
+	parts = append(parts, ps.opaque...)
 	expr := parts[0]
-	forceMultiline(expr)
 	for _, part := range parts[1:] {
-		forceMultiline(part)
 		expr = &bzl.BinaryExpr{
 			Op: "+",
 			X:  expr,

@@ -197,6 +197,7 @@ func mergePlatformStringsExprs(src, dst platformStringsExprs) (platformStringsEx
 	if ps.platform, err = MergeDict(src.platform, dst.platform); err != nil {
 		return platformStringsExprs{}, err
 	}
+	ps.opaque = dst.opaque
 	return ps, nil
 }
 
@@ -436,6 +437,7 @@ func squashPlatformStringsExprs(x, y platformStringsExprs) (platformStringsExprs
 	if ps.platform, err = squashDict(x.platform, y.platform); err != nil {
 		return platformStringsExprs{}, err
 	}
+	ps.opaque = append(append([]bzl.Expr{}, x.opaque...), y.opaque...)
 	return ps, nil
 }
 
