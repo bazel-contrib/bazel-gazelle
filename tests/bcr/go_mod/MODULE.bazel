@@ -2,6 +2,10 @@ module(
     name = "gazelle_bcr_go_mod_tests",
 )
 
+# Declared first so its Xcode-aware C++ toolchain takes precedence over the
+# Bazel 7 builtin one, which fails on newer Xcode SDKs.
+bazel_dep(name = "apple_support", version = "2.11.0")
+
 bazel_dep(name = "gazelle", version = "")
 local_path_override(
     module_name = "gazelle",

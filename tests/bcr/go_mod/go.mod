@@ -51,7 +51,10 @@ require (
 	sigs.k8s.io/yaml v1.1.0 // indirect
 )
 
-require golang.org/x/tools/go/expect v0.1.1-deprecated // indirect
+require (
+	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	golang.org/x/tools/go/expect v0.1.1-deprecated // indirect
+)
 
 replace example.org/hello => ../../fixtures/hello
 
