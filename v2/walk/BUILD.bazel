@@ -15,7 +15,7 @@ go_library(
         "//v2/flag",
         "//v2/pathtools",
         "//v2/rule",
-        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bazel_contrib_buildtools_v10//build",
         "@com_github_bmatcuk_doublestar_v4//:doublestar",
     ],
 )

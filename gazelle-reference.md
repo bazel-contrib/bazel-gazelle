@@ -186,7 +186,7 @@ As a separate step after generating rules, any new rules of kind `from_kind` hav
 
 Most commonly, this would be used to replace the rules provided by `rules_go` with custom macros. For example, `gazelle:map_kind go_binary go_deployable //tools/go:def.bzl` would configure Gazelle to produce rules of kind `go_deployable` as loaded from `//tools/go:def.bzl` instead of `go_binary`, for this directory or within.
 
-Existing rules of the old kind will be ignored. To switch your codebase from a builtin kind to a mapped kind, use [buildozer](https://github.com/bazelbuild/buildtools/tree/master/buildozer).
+Existing rules of the old kind will be ignored. To switch your codebase from a builtin kind to a mapped kind, use [buildozer](https://github.com/bazel-contrib/buildtools/tree/main/buildozer).
 
 **Directive:** `# gazelle:resolve source-lang [import-lang] import-string label`<br>
 **Default:** n/a<br>

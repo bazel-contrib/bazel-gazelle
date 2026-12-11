@@ -1,3 +1,4 @@
+load("@bazel_gazelle_is_bazel_module//:defs.bzl", "GAZELLE_IS_BAZEL_MODULE")
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@io_bazel_rules_go//go:def.bzl", "go_test")
 load(":gazelle_binary_test.bzl", "gazelle_binary_test_suite")
@@ -13,10 +14,14 @@ go_test(
     ],
     data = ["//:all_files"],
     rundir = ".",
+    # TODO(#2272): Make these tests compatible with Bzlmod.
+    # These tests use bazel_testing's WORKSPACE support, which was removed in
+    # rules_go 0.63.0. With Bzlmod, the test is built against the rules_go
+    # bazel_dep, which is newer, so only build it in WORKSPACE mode.
     tags = [
         "exclusive",
         "local",
-    ],
+    ] + (["manual"] if GAZELLE_IS_BAZEL_MODULE else []),
     x_defs = {"ruleFiles": "$(rlocationpaths //:all_files)"},
     deps = [
         "//testtools",

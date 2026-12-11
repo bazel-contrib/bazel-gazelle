@@ -1,0 +1,4 @@
+github.com/bazel-contrib/buildtools/v10 v10.2.0 h1:HG22nQ6qcfwV5KeRijcDK82k7hHweiqQRT4dwYWoevo=
+github.com/bazel-contrib/buildtools/v10 v10.2.0/go.mod h1:jQ4f8kMxhzCybtyL+MO3UL85evhlO+gekiVwablwqzY=
+github.com/bazelbuild/buildtools v1.0.0-rc.1 h1:pAwLShf5IDiyZE8EcJQWyhhlS7XRE3e7PTNrbfmoMig=
+github.com/bazelbuild/buildtools v1.0.0-rc.1/go.mod h1:qeRAcjyIbkgBo2E2iOXakiAORwVQgf6fdrlpK3rI/Xg=

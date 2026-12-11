@@ -27,10 +27,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/bazel-contrib/buildtools/v10/build"
 	"github.com/bazelbuild/bazel-gazelle/internal/wspace"
 	"github.com/bazelbuild/bazel-gazelle/label"
 	"github.com/bazelbuild/bazel-gazelle/pathtools"
-	"github.com/bazelbuild/buildtools/build"
 )
 
 const usageMessage = `usage: move_labels [-repo_root=root] [-from=dir] -to=dir

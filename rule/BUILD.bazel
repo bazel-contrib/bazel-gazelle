@@ -1,4 +1,4 @@
-load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "rule",
@@ -17,7 +17,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//v2/rule",
-        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bazel_contrib_buildtools_v10//build",
     ],
 )
 
@@ -26,6 +26,7 @@ filegroup(
     testonly = True,
     srcs = [
         "BUILD.bazel",
+        "buildtools_v1_test.go",
         "directives.go",
         "expr.go",
         "merge.go",
@@ -43,4 +44,14 @@ alias(
     name = "go_default_library",
     actual = ":rule",
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "rule_test",
+    srcs = ["buildtools_v1_test.go"],
+    embed = [":rule"],
+    deps = [
+        "@com_github_bazel_contrib_buildtools_v10//build",
+        "@com_github_bazelbuild_buildtools//build",
+    ],
 )

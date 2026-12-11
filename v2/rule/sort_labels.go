@@ -19,7 +19,7 @@ import (
 	"slices"
 	"strings"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 // sortExprLabels sorts lists of strings using the same order as buildifier.

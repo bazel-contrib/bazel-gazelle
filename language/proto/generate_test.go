@@ -33,7 +33,7 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/walk"
 	gazelleconfig "github.com/bazelbuild/bazel-gazelle/config"
 
-	bzl "github.com/bazelbuild/buildtools/build"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 func TestGenerateRules(t *testing.T) {
