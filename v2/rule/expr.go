@@ -271,7 +271,7 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 			ps.generic = part
 
 		case *bzl.CallExpr:
-			x, ok := part.X.(*bzl.Ident)
+			x, ok := unwrapParens(part.X).(*bzl.Ident)
 			if ok && x.Name == "glob" {
 				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: glob call")
 			}

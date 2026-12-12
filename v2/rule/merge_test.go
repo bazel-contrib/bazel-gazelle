@@ -347,6 +347,7 @@ func TestMergeRules_GlobCallIsNotOpaque(t *testing.T) {
 		wantErr    bool
 	}{
 		{name: "glob", call: `glob(["*.go"])`, wantErr: true},
+		{name: "parenthesized glob", call: `(glob)(["*.go"])`, wantErr: true},
 		{name: "other call", call: `foo(["*.go"])`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -398,6 +399,25 @@ func TestMergeRules_UnsupportedExpressionsArePreserved(t *testing.T) {
 				t.Errorf("deps = %s; want unchanged %s", got, tc.expr)
 			}
 		})
+	}
+}
+
+func TestMergeRules_SourceOpaqueCallIsRejected(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	srcFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = foo(["//required"]))`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = ["//old"])`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRule := dstFile.Rules[0]
+	if err := rule.MergeRules(srcFile.Rules[0], dstRule, mergeable, "BUILD.bazel"); err == nil {
+		t.Error("MergeRules succeeded; want error")
+	}
+	if got, want := bzl.FormatString(dstRule.Attr("deps")), `["//old"]`; got != want {
+		t.Errorf("deps = %s; want unchanged %s", got, want)
 	}
 }
 

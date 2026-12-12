@@ -176,6 +176,11 @@ func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Generated values are expected to be plain lists and selects. An
+		// opaque call has no merge semantics and would be dropped.
+		if len(srcExprs.opaque) > 0 {
+			return nil, fmt.Errorf("expression could not be matched: unsupported call in source attribute")
+		}
 	}
 
 	dstExprs, err := extractPlatformStringsExprs(dst)
