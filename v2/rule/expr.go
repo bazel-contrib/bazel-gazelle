@@ -113,7 +113,9 @@ func MapExprStrings(e bzl.Expr, f func(string) string) bzl.Expr {
 // PlatformStrings, the expression will be returned unmodified.
 func FlattenExpr(e bzl.Expr) bzl.Expr {
 	ps, err := extractPlatformStringsExprs(e)
-	if err != nil {
+	if err != nil || len(ps.opaque) > 0 {
+		// Opaque expressions can't be flattened into a list of strings. Return
+		// the original expression rather than silently dropping them.
 		return e
 	}
 
@@ -207,11 +209,29 @@ func stringValue(e bzl.Expr) string {
 // [] + select({}) + select({}) + select({})
 //
 // The four collections may appear in any order, and some or all of them may
-// be omitted (all fields are nil for a nil expression).
+// be omitted (all fields are nil for a nil expression). Parts must be
+// combined with +; any other operator is rejected. Parentheses around the
+// whole expression or a part are ignored.
+//
+// Calls other than select are kept verbatim as opaque expressions and
+// re-emitted after the recognized parts. glob calls are rejected, and so is
+// any other kind of part (an identifier, a comprehension, ...), so that
+// extraction never silently drops something it does not understand.
 type platformStringsExprs struct {
 	generic            *bzl.ListExpr
 	os, arch, platform *bzl.DictExpr
 	opaque             []bzl.Expr
+}
+
+// unwrapParens strips any enclosing parentheses from e.
+func unwrapParens(e bzl.Expr) bzl.Expr {
+	for {
+		p, ok := e.(*bzl.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
 }
 
 // extractPlatformStringsExprs matches an expression and attempts to extract
@@ -228,12 +248,16 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 	// Break the expression into a sequence of expressions combined with +.
 	var parts []bzl.Expr
 	for {
+		expr = unwrapParens(expr)
 		binop, ok := expr.(*bzl.BinaryExpr)
 		if !ok {
 			parts = append(parts, expr)
 			break
 		}
-		parts = append(parts, binop.Y)
+		if binop.Op != "+" {
+			return platformStringsExprs{}, fmt.Errorf("expression could not be matched: unsupported operator %q", binop.Op)
+		}
+		parts = append(parts, unwrapParens(binop.Y))
 		expr = binop.X
 	}
 
@@ -300,6 +324,9 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: multiple selects that are either os-specific, arch-specific, or platform-specific")
 			}
 			*dict = arg
+
+		default:
+			return platformStringsExprs{}, fmt.Errorf("expression could not be matched: unsupported expression %T", part)
 		}
 	}
 	for i, j := 0, len(ps.opaque)-1; i < j; i, j = i+1, j-1 {

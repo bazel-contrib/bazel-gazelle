@@ -372,3 +372,67 @@ func TestMergeRules_GlobCallIsNotOpaque(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeRules_UnsupportedExpressionsArePreserved(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	for _, tc := range []struct {
+		name, expr string
+	}{
+		{name: "non-plus operator", expr: `optional_deps() * enabled_count()`},
+		{name: "bare ident", expr: `DEPS`},
+		{name: "ident operand", expr: `EXTRA_DEPS + foo(["//custom"])`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcRule := rule.NewRule("go_library", "lib")
+			srcRule.SetAttr("deps", []string{"//generated"})
+			dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = `+tc.expr+`)`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dstRule := dstFile.Rules[0]
+
+			if err := rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel"); err == nil {
+				t.Error("MergeRules succeeded; want error")
+			}
+			if got := bzl.FormatString(dstRule.Attr("deps")); got != tc.expr {
+				t.Errorf("deps = %s; want unchanged %s", got, tc.expr)
+			}
+		})
+	}
+}
+
+func TestFlattenExpr_KeepsOpaqueCalls(t *testing.T) {
+	const src = `["a.go"] + on_windows([":generated_win"], [])`
+	f, err := bzl.ParseBuild("BUILD.bazel", []byte(`x(srcs = `+src+`)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := f.Stmt[0].(*bzl.CallExpr)
+	e := call.List[0].(*bzl.AssignExpr).RHS
+	want := bzl.FormatString(e)
+	if got := bzl.FormatString(rule.FlattenExpr(e)); got != want {
+		t.Errorf("FlattenExpr = %s; want unchanged %s", got, want)
+	}
+}
+
+func TestMergeRules_ParenthesizedExpression(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	srcRule := rule.NewRule("go_library", "lib")
+	srcRule.SetAttr("deps", []string{"//a"})
+	dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(
+    name = "lib",
+    deps = (["//old"] + select({"@io_bazel_rules_go//go/platform:windows": ["//win"]})),
+)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRule := dstFile.Rules[0]
+	if err := rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel"); err != nil {
+		t.Fatalf("MergeRules: %v", err)
+	}
+	// The generated attribute has no select, so the stale one is dropped as
+	// it would be without the parentheses.
+	if got, want := bzl.FormatString(dstRule.Attr("deps")), `["//a"]`; got != want {
+		t.Errorf("deps = %s; want %s", got, want)
+	}
+}

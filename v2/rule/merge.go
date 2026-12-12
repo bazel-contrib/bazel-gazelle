@@ -122,10 +122,15 @@ func areScalarsAndEqual(x, y bzl.Expr) bool {
 //     and the values must be lists of strings.
 //   - a list of strings combined with a select call using +. The list must
 //     be the left operand.
+//   - the above combined with calls to other functions using +. Those calls
+//     are kept verbatim and placed after the generated parts. Only + is
+//     accepted as an operator, and glob calls are rejected.
 //   - an attr value that implements the Merger interface.
 //
 // An error is returned if the expressions can't be merged, for example
-// because they are not in one of the above formats.
+// because they are not in one of the above formats (for example a bare
+// identifier, a list plus an identifier, a comprehension, or a glob call).
+// The existing attribute is then left as written.
 func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, error) {
 	// Maintain a "noop" behavior when expression should be kept.
 	var mergedScalarDst bzl.Expr
