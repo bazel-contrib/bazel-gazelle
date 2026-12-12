@@ -158,6 +158,14 @@ go_repository(
     version = "v0.0.0-20200804184101-5ec99f83aff1",
 )
 
+# Fetched only by TestGoProxyFromHostGoEnv, which sets GOPROXY=off.
+go_repository(
+    name = "xerrors_goproxy_off",
+    importpath = "golang.org/x/xerrors",
+    sum = "h1:go1bK/D/BFZV2I8cIQd1NKEZ+0owSTG1fDTci4IqFcE=",
+    version = "v0.0.0-20200804184101-5ec99f83aff1",
+)
+
 go_repository(
     name = "com_github_apex_log",
     build_directives = [
@@ -294,6 +302,11 @@ http_archive(
 
 go_repository(
     name = "org_golang_x_xerrors",
+    importpath = "golang.org/x/xerrors",
+)
+
+go_repository(
+    name = "xerrors_goproxy_off",
     importpath = "golang.org/x/xerrors",
 )
 `,
@@ -564,6 +577,45 @@ func TestRepoCacheContainsGoEnv(t *testing.T) {
 	}
 	if !strings.Contains(string(goEnvBzl), "\"GAZELLE_INHERITED_TOKEN\": \"top-secret-token\"") {
 		t.Fatalf("go_env.bzl did not contain inherited GAZELLE_INHERITED_TOKEN")
+	}
+}
+
+// TestGoProxyFromHostGoEnv checks that go_repository reads GOPROXY from
+// 'go env' when it fetches, rather than from go.env of the cache repo.
+func TestGoProxyFromHostGoEnv(t *testing.T) {
+	err := bazel_testing.RunBazel("query", "--enable_workspace", "--repo_env=GOPROXY=off", "@xerrors_goproxy_off//:all")
+	if err == nil {
+		t.Fatal("fetch with GOPROXY=off succeeded; want it to fail")
+	}
+	var stderr []byte
+	if xerr, ok := err.(*bazel_testing.StderrExitError); ok {
+		stderr = xerr.Err.Stderr
+	}
+	if !bytes.Contains(stderr, []byte("GOPROXY=off")) {
+		t.Fatalf("fetch did not fail on GOPROXY=off:\n%s", stderr)
+	}
+}
+
+// TestRepoCacheDoesNotDependOnGoSDK checks that go_repository_cache doesn't
+// resolve a path in the Go SDK without a host cache. That path materializes
+// the whole SDK repo, which a build whose go_repository repos come from the
+// repo contents cache doesn't otherwise need. Bazel records each such path as
+// a dependency in the marker file of the repo.
+func TestRepoCacheDoesNotDependOnGoSDK(t *testing.T) {
+	if err := bazel_testing.RunBazel("query", "--enable_workspace", "@bazel_gazelle_go_repository_cache//:all"); err != nil {
+		t.Fatal(err)
+	}
+	outputBase, err := getBazelOutputBase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	markerPath := filepath.Join(outputBase, "external/@bazel_gazelle_go_repository_cache.marker")
+	marker, err := os.ReadFile(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(marker, []byte("go_sdk")) {
+		t.Errorf("go_repository_cache depends on the Go SDK:\n%s", marker)
 	}
 }
 

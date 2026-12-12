@@ -355,7 +355,21 @@ _DEFAULT_EXECUTIONS = {
     "go version": "go version go1.27rc3 darwin/arm64",
 }
 
+# Settings reported by 'go env' on the host, for those that go.env lacks.
+# resolve_go_env reads them, like compute_env, outside 'env -i': the go command
+# must see the host environment and 'go env -w' to report them.
+_HOST_GO_ENV = {
+    "GOPROXY": "https://proxy.golang.org,direct",
+    "GOSUMDB": "sum.golang.org",
+}
+
 def _mock_module_ctx_execute(state, arguments, environment):
+    if len(arguments) > 3 and arguments[0].endswith("/bin/go") and arguments[1:3] == ["env", "-json"]:
+        return struct(
+            return_code = 0,
+            stdout = json.encode({name: _HOST_GO_ENV.get(name, "") for name in arguments[3:]}),
+            stderr = "",
+        )
     if len(environment) > 0:
         fail("test case {}: environment was not empty; expected all environment variables to be passed through 'env -i'".format(state.case.name))
     if len(arguments) < 3 or arguments[0] != "env" or arguments[1] != "-i":

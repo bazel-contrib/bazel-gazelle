@@ -62,9 +62,12 @@ def compute_env(
     """
     Computes the environment to use for Go toolchain invocations
 
-    Go's own settings that affect module downloads (GO_DOWNLOAD_SETTINGS) are
-    gathered here, in the one repository rule that runs before all others, so
-    that go_deps, go_repository, and @rules_go//go use the same values.
+    The Go SDK is resolved and 'go env' runs here only for the host caches. A
+    path in the Go SDK repo materializes all of it, and a build whose
+    go_repository repos come from the repo contents cache doesn't otherwise
+    need it. Go's own settings that affect module downloads
+    (GO_DOWNLOAD_SETTINGS) are not stored here: resolve_go_env reads them in
+    each rule that runs the go command, unless go.env sets them explicitly.
 
     Args:
         ctx: a repository_ctx or module_ctx, giving access to the host environment.
@@ -95,13 +98,15 @@ def compute_env(
             fail('gazelle could not find a Go SDK. Specify which one to use with gazelle_dependencies(go_sdk = "go_sdk").')
         go_sdk_label = Label("@" + matches[0] + "//:ROOT")
 
-    go_root = path_str(ctx.path(go_sdk_label).dirname)
-    extension = executable_extension(ctx)
-    go_tool = go_root + "/bin/go" + extension
     go_path = ""  # default: the cache repo itself; recomputed by read_go_env_file()
     go_cache = ""  # default: <cache repo>/gocache; recomputed by read_go_env_file()
     go_mod_cache = ""
-    host_env = _run_go_env(ctx, go_tool, ["GOPATH", "GOCACHE", "GOMODCACHE"] + GO_DOWNLOAD_SETTINGS)
+    go_root = None
+    host_env = {}
+    if ctx.getenv("GO_REPOSITORY_USE_HOST_MODCACHE") == "1" or ctx.getenv("GO_REPOSITORY_USE_HOST_CACHE") == "1":
+        go_root = path_str(ctx.path(go_sdk_label).dirname)
+        go_tool = go_root + "/bin/go" + executable_extension(ctx)
+        host_env = _run_go_env(ctx, go_tool, ["GOPATH", "GOCACHE", "GOMODCACHE"])
     if ctx.getenv("GO_REPOSITORY_USE_HOST_MODCACHE") == "1":
         go_mod_cache = host_env.get("GOMODCACHE")
         if not go_mod_cache:
@@ -121,7 +126,6 @@ def compute_env(
         # when we read a go.env file, GOROOT is computed from GOROOT_LABEL.
         # This avoids a class of staleness issues, both with and without repo
         # content caches.
-        "GOROOT": go_root,
         "GOROOT_LABEL": str(go_sdk_label),
 
         # Since Go v1.21.0, set GOTOOLCHAIN to "local" to use the current toolchain
@@ -134,14 +138,14 @@ def compute_env(
         # TODO(#1858): Find a way to retrieve this value when the host's Go SDK is used and avoid to override it.
         "GOTOOLCHAIN": "local",
     }
+    if go_root:
+        cache_env["GOROOT"] = go_root
     if go_path:
         cache_env["GOPATH"] = go_path
     if go_cache:
         cache_env["GOCACHE"] = go_cache
     if go_mod_cache:
         cache_env["GOMODCACHE"] = go_mod_cache
-    for key in GO_DOWNLOAD_SETTINGS:
-        cache_env[key] = host_env[key]
 
     cache_env.update(resolve_env(
         ctx,
@@ -328,6 +332,15 @@ def resolve_go_env(ctx, env, cache_dir_file):
     # path and register a dependency by doing so.
     if env.get("GOROOT_LABEL"):
         env["GOROOT"] = path_str(ctx.path(Label(env["GOROOT_LABEL"])).dirname)
+
+    # compute_env doesn't store GO_DOWNLOAD_SETTINGS, so that the cache repo
+    # doesn't need the Go SDK. Read each one that go.env doesn't set
+    # explicitly from 'go env', which honors 'go env -w'. GOROOT was resolved
+    # above, so the SDK is already needed here.
+    missing = [key for key in GO_DOWNLOAD_SETTINGS if key not in env]
+    if missing and env.get("GOROOT"):
+        go_tool = env["GOROOT"] + "/bin/go" + executable_extension(ctx)
+        env.update(_run_go_env(ctx, go_tool, missing))
     cache_dir = path_str(ctx.path(cache_dir_file).dirname)
     env.setdefault("GOPATH", cache_dir)
     env.setdefault("GOCACHE", cache_dir + "/gocache")
