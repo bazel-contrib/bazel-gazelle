@@ -113,7 +113,9 @@ func MapExprStrings(e bzl.Expr, f func(string) string) bzl.Expr {
 // PlatformStrings, the expression will be returned unmodified.
 func FlattenExpr(e bzl.Expr) bzl.Expr {
 	ps, err := extractPlatformStringsExprs(e)
-	if err != nil {
+	if err != nil || len(ps.opaque) > 0 {
+		// Opaque expressions can't be flattened into a list of strings. Return
+		// the original expression rather than silently dropping them.
 		return e
 	}
 
@@ -207,10 +209,29 @@ func stringValue(e bzl.Expr) string {
 // [] + select({}) + select({}) + select({})
 //
 // The four collections may appear in any order, and some or all of them may
-// be omitted (all fields are nil for a nil expression).
+// be omitted (all fields are nil for a nil expression). Parts must be
+// combined with +; any other operator is rejected. Parentheses around the
+// whole expression or a part are ignored.
+//
+// Calls other than select are kept verbatim as opaque expressions and
+// re-emitted after the recognized parts. glob calls are rejected, and so is
+// any other kind of part (an identifier, a comprehension, ...), so that
+// extraction never silently drops something it does not understand.
 type platformStringsExprs struct {
 	generic            *bzl.ListExpr
 	os, arch, platform *bzl.DictExpr
+	opaque             []bzl.Expr
+}
+
+// unwrapParens strips any enclosing parentheses from e.
+func unwrapParens(e bzl.Expr) bzl.Expr {
+	for {
+		p, ok := e.(*bzl.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
 }
 
 // extractPlatformStringsExprs matches an expression and attempts to extract
@@ -227,12 +248,16 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 	// Break the expression into a sequence of expressions combined with +.
 	var parts []bzl.Expr
 	for {
+		expr = unwrapParens(expr)
 		binop, ok := expr.(*bzl.BinaryExpr)
 		if !ok {
 			parts = append(parts, expr)
 			break
 		}
-		parts = append(parts, binop.Y)
+		if binop.Op != "+" {
+			return platformStringsExprs{}, fmt.Errorf("expression could not be matched: unsupported operator %q", binop.Op)
+		}
+		parts = append(parts, unwrapParens(binop.Y))
 		expr = binop.X
 	}
 
@@ -246,9 +271,16 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 			ps.generic = part
 
 		case *bzl.CallExpr:
-			x, ok := part.X.(*bzl.Ident)
-			if !ok || x.Name != "select" || len(part.List) != 1 {
-				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: callee other than select or wrong number of args")
+			x, ok := unwrapParens(part.X).(*bzl.Ident)
+			if ok && x.Name == "glob" {
+				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: glob call")
+			}
+			if !ok || x.Name != "select" {
+				ps.opaque = append(ps.opaque, part)
+				continue
+			}
+			if len(part.List) != 1 {
+				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: wrong number of select args")
 			}
 			arg, ok := part.List[0].(*bzl.DictExpr)
 			if !ok {
@@ -292,7 +324,13 @@ func extractPlatformStringsExprs(expr bzl.Expr) (platformStringsExprs, error) {
 				return platformStringsExprs{}, fmt.Errorf("expression could not be matched: multiple selects that are either os-specific, arch-specific, or platform-specific")
 			}
 			*dict = arg
+
+		default:
+			return platformStringsExprs{}, fmt.Errorf("expression could not be matched: unsupported expression %T", part)
 		}
+	}
+	for i, j := 0, len(ps.opaque)-1; i < j; i, j = i+1, j-1 {
+		ps.opaque[i], ps.opaque[j] = ps.opaque[j], ps.opaque[i]
 	}
 	return ps, nil
 }
@@ -329,16 +367,21 @@ func makePlatformStringsExpr(ps platformStringsExprs) bzl.Expr {
 		parts = append(parts, makeSelect(ps.platform))
 	}
 
-	if len(parts) == 0 {
+	if len(parts) == 0 && len(ps.opaque) == 0 {
 		return nil
 	}
-	if len(parts) == 1 {
+	if len(parts) == 1 && len(ps.opaque) == 0 {
 		return parts[0]
 	}
+	if len(parts) > 0 {
+		forceMultiline(parts[0])
+		for _, part := range parts[1:] {
+			forceMultiline(part)
+		}
+	}
+	parts = append(parts, ps.opaque...)
 	expr := parts[0]
-	forceMultiline(expr)
 	for _, part := range parts[1:] {
-		forceMultiline(part)
 		expr = &bzl.BinaryExpr{
 			Op: "+",
 			X:  expr,

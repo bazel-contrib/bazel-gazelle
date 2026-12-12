@@ -306,3 +306,153 @@ func TestMergeRules_SelectStringListValueWithExplicitEmptyList(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeRules_OpaqueCall(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	srcRule := rule.NewRule("go_library", "lib")
+	srcRule.SetAttr("deps", []string{"//a", "//b"})
+
+	dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(
+    name = "lib",
+    deps = ["//old"] + on_windows(["//win"], ["//other"]),
+)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRule := dstFile.Rules[0]
+
+	const want = `[
+    "//a",
+    "//b",
+] + on_windows(
+    ["//win"],
+    ["//other"],
+)`
+	// The second merge checks that the result is stable.
+	for _, pass := range []string{"first", "second"} {
+		if err := rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel"); err != nil {
+			t.Fatalf("%s MergeRules: %v", pass, err)
+		}
+		got := bzl.FormatString(dstRule.Attr("deps"))
+		if got != want {
+			t.Errorf("%s MergeRules: got %s; want %s", pass, got, want)
+		}
+	}
+}
+
+func TestMergeRules_GlobCallIsNotOpaque(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	for _, tc := range []struct {
+		name, call string
+		wantErr    bool
+	}{
+		{name: "glob", call: `glob(["*.go"])`, wantErr: true},
+		{name: "parenthesized glob", call: `(glob)(["*.go"])`, wantErr: true},
+		{name: "other call", call: `foo(["*.go"])`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcRule := rule.NewRule("go_library", "lib")
+			srcRule.SetAttr("deps", []string{"//a"})
+			dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = ["//old"] + `+tc.call+`)`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dstRule := dstFile.Rules[0]
+			want := `["//old"] + ` + tc.call
+			if !tc.wantErr {
+				want = "[\n    \"//a\",\n] + " + tc.call
+			}
+
+			err = rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("MergeRules error = %v; want error: %v", err, tc.wantErr)
+			}
+			if got := bzl.FormatString(dstRule.Attr("deps")); got != want {
+				t.Errorf("deps = %s; want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestMergeRules_UnsupportedExpressionsArePreserved(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	for _, tc := range []struct {
+		name, expr string
+	}{
+		{name: "non-plus operator", expr: `optional_deps() * enabled_count()`},
+		{name: "bare ident", expr: `DEPS`},
+		{name: "ident operand", expr: `EXTRA_DEPS + foo(["//custom"])`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcRule := rule.NewRule("go_library", "lib")
+			srcRule.SetAttr("deps", []string{"//generated"})
+			dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = `+tc.expr+`)`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dstRule := dstFile.Rules[0]
+
+			if err := rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel"); err == nil {
+				t.Error("MergeRules succeeded; want error")
+			}
+			if got := bzl.FormatString(dstRule.Attr("deps")); got != tc.expr {
+				t.Errorf("deps = %s; want unchanged %s", got, tc.expr)
+			}
+		})
+	}
+}
+
+func TestMergeRules_SourceOpaqueCallIsRejected(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	srcFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = foo(["//required"]))`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(name = "lib", deps = ["//old"])`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRule := dstFile.Rules[0]
+	if err := rule.MergeRules(srcFile.Rules[0], dstRule, mergeable, "BUILD.bazel"); err == nil {
+		t.Error("MergeRules succeeded; want error")
+	}
+	if got, want := bzl.FormatString(dstRule.Attr("deps")), `["//old"]`; got != want {
+		t.Errorf("deps = %s; want unchanged %s", got, want)
+	}
+}
+
+func TestFlattenExpr_KeepsOpaqueCalls(t *testing.T) {
+	const src = `["a.go"] + on_windows([":generated_win"], [])`
+	f, err := bzl.ParseBuild("BUILD.bazel", []byte(`x(srcs = `+src+`)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := f.Stmt[0].(*bzl.CallExpr)
+	e := call.List[0].(*bzl.AssignExpr).RHS
+	want := bzl.FormatString(e)
+	if got := bzl.FormatString(rule.FlattenExpr(e)); got != want {
+		t.Errorf("FlattenExpr = %s; want unchanged %s", got, want)
+	}
+}
+
+func TestMergeRules_ParenthesizedExpression(t *testing.T) {
+	mergeable := map[string]bool{"deps": true}
+	srcRule := rule.NewRule("go_library", "lib")
+	srcRule.SetAttr("deps", []string{"//a"})
+	dstFile, err := rule.LoadData("BUILD.bazel", "", []byte(`go_library(
+    name = "lib",
+    deps = (["//old"] + select({"@io_bazel_rules_go//go/platform:windows": ["//win"]})),
+)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRule := dstFile.Rules[0]
+	if err := rule.MergeRules(srcRule, dstRule, mergeable, "BUILD.bazel"); err != nil {
+		t.Fatalf("MergeRules: %v", err)
+	}
+	// The generated attribute has no select, so the stale one is dropped as
+	// it would be without the parentheses.
+	if got, want := bzl.FormatString(dstRule.Attr("deps")), `["//a"]`; got != want {
+		t.Errorf("deps = %s; want %s", got, want)
+	}
+}
