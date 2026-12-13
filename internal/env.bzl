@@ -294,7 +294,7 @@ def parse_go_env_file(ctx, env_path):
     """
     contents = ctx.read(env_path)
     env = {}
-    lines = contents.split("\n")
+    lines = contents.splitlines()
     for line in lines:
         line = line.strip()
         if line == "" or line.startswith("#"):
