@@ -136,8 +136,8 @@ def gazelle_dependencies(
         go_repository,
         name = "com_github_bazel_contrib_buildtools_v10",
         importpath = "github.com/bazel-contrib/buildtools/v10",
-        sum = "h1:HG22nQ6qcfwV5KeRijcDK82k7hHweiqQRT4dwYWoevo=",
-        version = "v10.2.0",
+        sum = "h1:91EUWvlRpspdDRUOKLCZRtH4AfomVe15BpOmtj7jRK8=",
+        version = "v10.3.0",
     )
     _maybe(
         go_repository,
@@ -169,20 +169,6 @@ def gazelle_dependencies(
     )
     _maybe(
         go_repository,
-        name = "com_github_gogo_protobuf",
-        importpath = "github.com/gogo/protobuf",
-        sum = "h1:Ov1cvc58UF3b5XjBnZv7+opcTcQFZebYjWzi34vdm4Q=",
-        version = "v1.3.2",
-    )
-    _maybe(
-        go_repository,
-        name = "com_github_golang_mock",
-        importpath = "github.com/golang/mock",
-        sum = "h1:YojYx61/OLFsiv6Rw1Z96LpldJIy31o+UHmwAUMJ6/U=",
-        version = "v1.7.0-rc.1",
-    )
-    _maybe(
-        go_repository,
         name = "com_github_golang_protobuf",
         importpath = "github.com/golang/protobuf",
         sum = "h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=",
@@ -204,27 +190,6 @@ def gazelle_dependencies(
     )
     _maybe(
         go_repository,
-        name = "org_golang_google_genproto",
-        importpath = "google.golang.org/genproto",
-        sum = "h1:+kGHl1aib/qcwaRi1CbqBZ1rk19r85MNUf8HaBghugY=",
-        version = "v0.0.0-20200526211855-cb27e3aa2013",
-    )
-    _maybe(
-        go_repository,
-        name = "org_golang_google_grpc",
-        importpath = "google.golang.org/grpc",
-        sum = "h1:OgPcDAFKHnH8X3O4WcO4XUc8GRDeKsKReqbQtiCj7N8=",
-        version = "v1.67.3",
-    )
-    _maybe(
-        go_repository,
-        name = "org_golang_google_grpc_cmd_protoc_gen_go_grpc",
-        importpath = "google.golang.org/grpc/cmd/protoc-gen-go-grpc",
-        sum = "h1:F29+wU6Ee6qgu9TddPgooOdaqsxTMunOoj8KA5yuS5A=",
-        version = "v1.5.1",
-    )
-    _maybe(
-        go_repository,
         name = "org_golang_google_protobuf",
         importpath = "google.golang.org/protobuf",
         sum = "h1:AYd7cD/uASjIL6Q9LiTjz8JLcrh/88q5UObnmY3aOOE=",
@@ -239,13 +204,6 @@ def gazelle_dependencies(
     )
     _maybe(
         go_repository,
-        name = "org_golang_x_net",
-        importpath = "golang.org/x/net",
-        sum = "h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=",
-        version = "v0.59.0",
-    )
-    _maybe(
-        go_repository,
         name = "org_golang_x_sync",
         importpath = "golang.org/x/sync",
         sum = "h1:KameEIfc1IkluZyXWLn39Wd4tURc6GbCiISGiZm2bQk=",
@@ -257,13 +215,6 @@ def gazelle_dependencies(
         importpath = "golang.org/x/sys",
         sum = "h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=",
         version = "v0.48.0",
-    )
-    _maybe(
-        go_repository,
-        name = "org_golang_x_text",
-        importpath = "golang.org/x/text",
-        sum = "h1:JbOZXgfeCPU9gacVtYliJqOhD+zhrEqK4LfdpmlUZqI=",
-        version = "v0.42.0",
     )
     _maybe(
         go_repository,

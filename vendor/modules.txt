@@ -23,10 +23,6 @@ github.com/bmatcuk/doublestar/v4
 # github.com/fsnotify/fsnotify v1.7.0
 ## explicit; go 1.17
 github.com/fsnotify/fsnotify
-# github.com/gogo/protobuf v1.3.2
-## explicit; go 1.15
-# github.com/golang/mock v1.7.0-rc.1
-## explicit; go 1.15
 # github.com/golang/protobuf v1.5.4
 ## explicit; go 1.17
 github.com/golang/protobuf/proto
@@ -46,8 +42,6 @@ golang.org/x/mod/internal/lazyregexp
 golang.org/x/mod/modfile
 golang.org/x/mod/module
 golang.org/x/mod/semver
-# golang.org/x/net v0.59.0
-## explicit; go 1.26.0
 # golang.org/x/sync v0.23.0
 ## explicit; go 1.26.0
 golang.org/x/sync/errgroup
@@ -56,8 +50,6 @@ golang.org/x/sync/errgroup
 golang.org/x/sys/execabs
 golang.org/x/sys/unix
 golang.org/x/sys/windows
-# golang.org/x/text v0.42.0
-## explicit; go 1.26.0
 # golang.org/x/tools v0.50.0
 ## explicit; go 1.26.0
 golang.org/x/tools/go/ast/edge
@@ -73,14 +65,6 @@ golang.org/x/tools/internal/versions
 # golang.org/x/tools/go/vcs v0.1.0-deprecated
 ## explicit; go 1.19
 golang.org/x/tools/go/vcs
-# google.golang.org/genproto v0.0.0-20250115164207-1a7da9e5054f
-## explicit; go 1.22
-# google.golang.org/genproto/googleapis/rpc v0.0.0-20250106144421-5f5ef82da422
-## explicit; go 1.22
-# google.golang.org/grpc v1.67.3
-## explicit; go 1.21
-# google.golang.org/grpc/cmd/protoc-gen-go-grpc v1.5.1
-## explicit; go 1.21
 # google.golang.org/protobuf v1.36.10
 ## explicit; go 1.23
 google.golang.org/protobuf
