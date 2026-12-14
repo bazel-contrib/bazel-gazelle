@@ -47,7 +47,7 @@ def parse_go_sum(content, go_sum_label = None):
     """
     entries = []
     saw_git_conflict = False
-    for line in content.split("\n"):
+    for line in content.splitlines():
         if not line:
             continue
         if line.startswith("<<<<<<<") or line.startswith("=======") or line.startswith(">>>>>>>"):
