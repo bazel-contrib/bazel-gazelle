@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
@@ -137,7 +138,97 @@ func TestFindRuleWithOverride_ParentTraversal(t *testing.T) {
 	}
 }
 
-func getConfig(t *testing.T, path string, directives []rule.Directive, parent *config.Config) *config.Config {
+func TestFindRuleWithOverride_RepeatedLookups(t *testing.T) {
+	cfg := getConfig(t, "", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go ^github.com/foo/(.*)$ @com_example//$1:replacement"},
+	}, nil)
+
+	for i := 0; i < 3; i++ {
+		got, found := FindRuleWithOverride(cfg, ImportSpec{Lang: "go", Imp: "github.com/foo/bar"}, "go")
+		if !found {
+			t.Fatalf("lookup %d: found = false, want true", i)
+		}
+		if diff := cmp.Diff(getTestLabel(t, "@com_example//bar:replacement"), got); diff != "" {
+			t.Errorf("lookup %d mismatch (-want +got):\n%s", i, diff)
+		}
+
+		got, found = FindRuleWithOverride(cfg, ImportSpec{Lang: "go", Imp: "github.com/other/bar"}, "go")
+		if found {
+			t.Fatalf("lookup %d: found = true for a non-matching import, want false (got %v)", i, got)
+		}
+	}
+}
+
+// A miss cached for a parent configuration must not hide a regexp override that
+// a child directory adds, and a hit cached for a child must not leak to the parent.
+func TestFindRuleWithOverride_CacheIsPerConfig(t *testing.T) {
+	rootCfg := getConfig(t, "", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go ^github.com/root/(.*)$ @com_example//root:replacement"},
+	}, nil)
+	childCfg := getConfig(t, "child", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go ^github.com/child/(.*)$ @com_example//child:replacement"},
+	}, rootCfg)
+	imp := ImportSpec{Lang: "go", Imp: "github.com/child/pkg"}
+
+	if _, found := FindRuleWithOverride(rootCfg, imp, "go"); found {
+		t.Fatal("root config: found = true, want false")
+	}
+	got, found := FindRuleWithOverride(childCfg, imp, "go")
+	if !found {
+		t.Fatal("child config: found = false, want true after a cached miss in the root config")
+	}
+	if diff := cmp.Diff(getTestLabel(t, "@com_example//child:replacement"), got); diff != "" {
+		t.Errorf("child config mismatch (-want +got):\n%s", diff)
+	}
+	if _, found := FindRuleWithOverride(rootCfg, imp, "go"); found {
+		t.Fatal("root config after child lookup: found = true, want false")
+	}
+}
+
+// The import language of the lookup is part of the cache key.
+func TestFindRuleWithOverride_CacheKeyIncludesLang(t *testing.T) {
+	cfg := getConfig(t, "", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go py ^github.com/foo$ @com_example//foo:py_only"},
+	}, nil)
+	imp := ImportSpec{Lang: "go", Imp: "github.com/foo"}
+
+	for i := 0; i < 2; i++ {
+		if _, found := FindRuleWithOverride(cfg, imp, "go"); found {
+			t.Fatalf("round %d: lang go: found = true, want false", i)
+		}
+		got, found := FindRuleWithOverride(cfg, imp, "py")
+		if !found {
+			t.Fatalf("round %d: lang py: found = false, want true", i)
+		}
+		if diff := cmp.Diff(getTestLabel(t, "@com_example//foo:py_only"), got); diff != "" {
+			t.Errorf("round %d: lang py mismatch (-want +got):\n%s", i, diff)
+		}
+	}
+}
+
+func BenchmarkFindRuleWithOverride(b *testing.B) {
+	directives := make([]rule.Directive, 0, 100)
+	for i := 0; i < 100; i++ {
+		directives = append(directives, rule.Directive{
+			Key:   "resolve_regexp",
+			Value: fmt.Sprintf("py ^pkg%d\\. @pypi//pkg%d", i, i),
+		})
+	}
+	cfg := getConfig(b, "", directives, nil)
+	imps := []ImportSpec{
+		{Lang: "py", Imp: "typing"},
+		{Lang: "py", Imp: "pytest"},
+		{Lang: "py", Imp: "pkg7.mod"},
+		{Lang: "py", Imp: "json"},
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		FindRuleWithOverride(cfg, imps[i%len(imps)], "py")
+	}
+}
+
+func getConfig(t testing.TB, path string, directives []rule.Directive, parent *config.Config) *config.Config {
 	cfg := &config.Config{
 		Exts: map[string]interface{}{},
 	}

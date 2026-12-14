@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/label"
@@ -35,14 +36,32 @@ func FindRuleWithOverride(c *config.Config, imp ImportSpec, lang string) (label.
 	if dep, ok := rc.findOverride(imp, lang); ok {
 		return dep, true
 	}
+	// The regexp scan depends only on the import, the language and the
+	// regexpOverrides of rc, which never change after rc is built. The same
+	// import is resolved many times, so remember the answer, misses included.
+	key := overrideKey{imp: imp, lang: lang}
+	if cached, ok := rc.regexpCache.Load(key); ok {
+		r := cached.(regexpOverrideResult)
+		return r.dep, r.ok
+	}
+	dep, ok := rc.findRegexpOverride(imp, lang)
+	rc.regexpCache.Store(key, regexpOverrideResult{dep: dep, ok: ok})
+	return dep, ok
+}
+
+func (rc *resolveConfig) findRegexpOverride(imp ImportSpec, lang string) (label.Label, bool) {
 	for i := len(rc.regexpOverrides) - 1; i >= 0; i-- {
 		o := rc.regexpOverrides[i]
 		if o.matches(imp, lang) {
-			dep := o.resolveRegexpDep(imp)
-			return dep, true
+			return o.resolveRegexpDep(imp), true
 		}
 	}
 	return label.NoLabel, false
+}
+
+type regexpOverrideResult struct {
+	dep label.Label
+	ok  bool
 }
 
 type overrideKey struct {
@@ -83,6 +102,9 @@ type resolveConfig struct {
 	overrides       map[overrideKey]label.Label
 	regexpOverrides []regexpOverrideSpec
 	parent          *resolveConfig
+
+	// regexpCache maps overrideKey to regexpOverrideResult.
+	regexpCache sync.Map
 }
 
 // newResolveConfig creates a new resolveConfig with the given overrides and
