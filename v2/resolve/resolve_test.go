@@ -2,6 +2,8 @@ package resolve
 
 import (
 	"fmt"
+	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
@@ -206,25 +208,74 @@ func TestFindRuleWithOverride_CacheKeyIncludesLang(t *testing.T) {
 	}
 }
 
-func BenchmarkFindRuleWithOverride(b *testing.B) {
-	directives := make([]rule.Directive, 0, 100)
-	for i := 0; i < 100; i++ {
+// benchmarkDirectives returns n resolve_regexp directives for language "py".
+// The mix follows what generated directive lists tend to contain: mostly anchored
+// package prefixes, an alternation over a group of packages every tenth entry, and an
+// unanchored vendor pattern every twenty-fifth entry.
+func benchmarkDirectives(n int) []rule.Directive {
+	directives := make([]rule.Directive, 0, n)
+	for i := 0; i < n; i++ {
+		var pattern string
+		switch {
+		case i%25 == 0:
+			pattern = fmt.Sprintf("vendor%d.*_pb2(_grpc)?", i)
+		case i%10 == 0:
+			names := make([]string, 20)
+			for j := range names {
+				names[j] = fmt.Sprintf("group%d_pkg%d", i, j)
+			}
+			pattern = "^(" + strings.Join(names, "|") + ")(\\.|$)"
+		default:
+			pattern = fmt.Sprintf("^pkg%d(\\.|$)", i)
+		}
 		directives = append(directives, rule.Directive{
 			Key:   "resolve_regexp",
-			Value: fmt.Sprintf("py ^pkg%d\\. @pypi//pkg%d", i, i),
+			Value: fmt.Sprintf("py %s @pypi//dep%d", pattern, i),
 		})
 	}
-	cfg := getConfig(b, "", directives, nil)
-	imps := []ImportSpec{
-		{Lang: "py", Imp: "typing"},
-		{Lang: "py", Imp: "pytest"},
-		{Lang: "py", Imp: "pkg7.mod"},
-		{Lang: "py", Imp: "json"},
-	}
+	return directives
+}
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		FindRuleWithOverride(cfg, imps[i%len(imps)], "py")
+// benchmarkImports returns a deterministic sequence of lookups. They are drawn from a pool
+// of unique imports with a Zipf distribution, because a few imports (standard library,
+// common third-party packages) are looked up far more often than the rest. About one in
+// five unique imports belongs to a directive; the others match nothing.
+func benchmarkImports(directives, unique, lookups int) []ImportSpec {
+	pool := make([]ImportSpec, unique)
+	for i := range pool {
+		imp := fmt.Sprintf("thirdparty%d.sub.module", i)
+		if i%5 == 0 {
+			imp = fmt.Sprintf("pkg%d.sub.module", i%directives)
+		}
+		pool[i] = ImportSpec{Lang: "py", Imp: imp}
+	}
+	rng := rand.New(rand.NewSource(1))
+	zipf := rand.NewZipf(rng, 1.2, 1, uint64(unique-1))
+	seq := make([]ImportSpec, lookups)
+	for i := range seq {
+		seq[i] = pool[zipf.Uint64()]
+	}
+	return seq
+}
+
+// BenchmarkFindRuleWithOverride compares the cached lookup with the uncached regexp
+// scan it replaces, for several directive counts.
+func BenchmarkFindRuleWithOverride(b *testing.B) {
+	for _, n := range []int{10, 100, 500} {
+		cfg := getConfig(b, "", benchmarkDirectives(n), nil)
+		seq := benchmarkImports(n, 5000, 1<<16)
+
+		b.Run(fmt.Sprintf("directives=%d/uncached", n), func(b *testing.B) {
+			rc := getResolveConfig(cfg)
+			for i := 0; i < b.N; i++ {
+				rc.findRegexpOverride(seq[i%len(seq)], "py")
+			}
+		})
+		b.Run(fmt.Sprintf("directives=%d/cached", n), func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				FindRuleWithOverride(cfg, seq[i%len(seq)], "py")
+			}
+		})
 	}
 }
 
