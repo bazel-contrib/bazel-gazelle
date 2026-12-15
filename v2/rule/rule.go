@@ -15,9 +15,9 @@ limitations under the License.
 
 // Package rule provides tools for editing Bazel build files. It is intended to
 // be a more powerful replacement for
-// github.com/bazelbuild/buildtools/build.Rule, adapted for Gazelle's usage. It
-// is language agnostic, but it may be used for language-specific rules by
-// providing configuration.
+// github.com/bazel-contrib/buildtools/v10/build.Rule, adapted for Gazelle's
+// usage. It is language agnostic, but it may be used for language-specific
+// rules by providing configuration.
 //
 // File is the primary interface to this package. A File represents an
 // individual build file. It comprises a list of Rules and a list of Loads.

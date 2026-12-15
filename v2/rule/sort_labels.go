@@ -49,7 +49,7 @@ func sortExprLabels(e bzl.Expr, _ []bzl.Expr) {
 }
 
 // Code below this point matches the sort order of
-// github.com/bazelbuild/buildtools/build/rewrite.go
+// github.com/bazel-contrib/buildtools/v10/build/rewrite.go
 
 // compareStringExpr compares two string literals to be sorted. The strings
 // are first grouped into four phases: most strings, strings beginning with
