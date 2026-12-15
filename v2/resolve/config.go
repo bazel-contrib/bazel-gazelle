@@ -36,6 +36,9 @@ func FindRuleWithOverride(c *config.Config, imp ImportSpec, lang string) (label.
 	if dep, ok := rc.findOverride(imp, lang); ok {
 		return dep, true
 	}
+	if len(rc.regexpOverrides) == 0 {
+		return label.NoLabel, false
+	}
 	// The regexp scan depends only on the import, the language and the
 	// regexpOverrides of rc, which never change after rc is built. The same
 	// import is resolved many times, so remember the answer, misses included.

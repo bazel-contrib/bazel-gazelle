@@ -236,6 +236,18 @@ func benchmarkDirectives(n int) []rule.Directive {
 	return directives
 }
 
+// benchmarkMatchingImport returns an import that matches directive d of benchmarkDirectives.
+func benchmarkMatchingImport(d int) string {
+	switch {
+	case d%25 == 0:
+		return fmt.Sprintf("vendor%d.service_pb2", d)
+	case d%10 == 0:
+		return fmt.Sprintf("group%d_pkg3.sub.module", d)
+	default:
+		return fmt.Sprintf("pkg%d.sub.module", d)
+	}
+}
+
 // benchmarkImports returns a deterministic sequence of lookups. They are drawn from a pool
 // of unique imports with a Zipf distribution, because a few imports (standard library,
 // common third-party packages) are looked up far more often than the rest. About one in
@@ -245,7 +257,7 @@ func benchmarkImports(directives, unique, lookups int) []ImportSpec {
 	for i := range pool {
 		imp := fmt.Sprintf("thirdparty%d.sub.module", i)
 		if i%5 == 0 {
-			imp = fmt.Sprintf("pkg%d.sub.module", i%directives)
+			imp = benchmarkMatchingImport(i % directives)
 		}
 		pool[i] = ImportSpec{Lang: "py", Imp: imp}
 	}
