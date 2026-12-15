@@ -237,14 +237,15 @@ func benchmarkDirectives(n int) []rule.Directive {
 }
 
 // benchmarkMatchingImport returns an import that matches directive d of benchmarkDirectives.
-func benchmarkMatchingImport(d int) string {
+// The unique suffix keeps imports distinct when several pool entries share a directive.
+func benchmarkMatchingImport(d, unique int) string {
 	switch {
 	case d%25 == 0:
-		return fmt.Sprintf("vendor%d.service_pb2", d)
+		return fmt.Sprintf("vendor%d.service%d_pb2", d, unique)
 	case d%10 == 0:
-		return fmt.Sprintf("group%d_pkg3.sub.module", d)
+		return fmt.Sprintf("group%d_pkg3.sub%d.module", d, unique)
 	default:
-		return fmt.Sprintf("pkg%d.sub.module", d)
+		return fmt.Sprintf("pkg%d.sub%d.module", d, unique)
 	}
 }
 
@@ -257,7 +258,7 @@ func benchmarkImports(directives, unique, lookups int) []ImportSpec {
 	for i := range pool {
 		imp := fmt.Sprintf("thirdparty%d.sub.module", i)
 		if i%5 == 0 {
-			imp = benchmarkMatchingImport(i % directives)
+			imp = benchmarkMatchingImport((i/5)%directives, i)
 		}
 		pool[i] = ImportSpec{Lang: "py", Imp: imp}
 	}
