@@ -280,12 +280,12 @@ func BenchmarkFindRuleWithOverride(b *testing.B) {
 
 		b.Run(fmt.Sprintf("directives=%d/uncached", n), func(b *testing.B) {
 			rc := getResolveConfig(cfg)
-			for i := 0; i < b.N; i++ {
+			for i := 0; b.Loop(); i++ {
 				rc.findRegexpOverride(seq[i%len(seq)], "py")
 			}
 		})
 		b.Run(fmt.Sprintf("directives=%d/cached", n), func(b *testing.B) {
-			for i := 0; i < b.N; i++ {
+			for i := 0; b.Loop(); i++ {
 				FindRuleWithOverride(cfg, seq[i%len(seq)], "py")
 			}
 		})

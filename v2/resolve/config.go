@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/label"
@@ -43,12 +42,14 @@ func FindRuleWithOverride(c *config.Config, imp ImportSpec, lang string) (label.
 	// regexpOverrides of rc, which never change after rc is built. The same
 	// import is resolved many times, so remember the answer, misses included.
 	key := overrideKey{imp: imp, lang: lang}
-	if cached, ok := rc.regexpCache.Load(key); ok {
-		r := cached.(regexpOverrideResult)
+	if r, ok := rc.regexpCache[key]; ok {
 		return r.dep, r.ok
 	}
 	dep, ok := rc.findRegexpOverride(imp, lang)
-	rc.regexpCache.Store(key, regexpOverrideResult{dep: dep, ok: ok})
+	if rc.regexpCache == nil {
+		rc.regexpCache = make(map[overrideKey]regexpOverrideResult)
+	}
+	rc.regexpCache[key] = regexpOverrideResult{dep: dep, ok: ok}
 	return dep, ok
 }
 
@@ -106,8 +107,12 @@ type resolveConfig struct {
 	regexpOverrides []regexpOverrideSpec
 	parent          *resolveConfig
 
-	// regexpCache maps overrideKey to regexpOverrideResult.
-	regexpCache sync.Map
+	// regexpCache remembers the result of scanning regexpOverrides for an
+	// import and language, including misses. A repository with many
+	// resolve_regexp directives would otherwise rescan all of them every time
+	// the same import is resolved. It is not safe for concurrent use: Gazelle
+	// resolves dependencies from a single goroutine.
+	regexpCache map[overrideKey]regexpOverrideResult
 }
 
 // newResolveConfig creates a new resolveConfig with the given overrides and
