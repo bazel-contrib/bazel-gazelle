@@ -39,11 +39,15 @@ def _mock_ctx(environ, go_env, os_name = "linux", sdk_allowed = True):
         a struct that can be passed to compute_env or resolve_go_env.
     """
 
-    def execute(arguments, **_kwargs):
+    def execute(arguments, environment = {}, **_kwargs):
         if not sdk_allowed:
             fail("unexpected command without the Go SDK: {}".format(arguments))
         if arguments[1:3] != ["env", "-json"]:
             fail("unexpected command: {}".format(arguments))
+
+        # A go.mod file in the working directory must not select a toolchain.
+        if environment.get("GOTOOLCHAIN") != "local":
+            fail("'go env' ran without GOTOOLCHAIN=local")
         return struct(
             return_code = 0,
             stdout = json.encode({name: go_env.get(name, "") for name in arguments[3:]}),

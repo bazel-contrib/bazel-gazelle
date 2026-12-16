@@ -248,7 +248,12 @@ def _run_go_env(ctx, go_tool, vars):
     for var in vars:
         ctx.getenv(var)
 
-    res = ctx.execute([go_tool, "env", "-json"] + vars)
+    # go_repository runs this after it extracts an archive into the working
+    # directory. Don't let a go.mod file there select another toolchain.
+    res = ctx.execute(
+        [go_tool, "env", "-json"] + vars,
+        environment = {"GOTOOLCHAIN": "local"},
+    )
     if res.return_code:
         fail("failed to read go environment: " + res.stderr)
     return json.decode(res.stdout)
