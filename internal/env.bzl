@@ -52,6 +52,22 @@ NETWORK_HOST_SETTINGS = [
     "no_proxy",
 ]
 
+# Host VCS settings forwarded to go commands; see host_vcs_env.
+VCS_HOST_SETTINGS = [
+    # keep sorted
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSL_CAINFO",
+    "HOME",
+    "PATH",
+    "SSH_AUTH_SOCK",
+]
+
 def compute_env(
         ctx,
         *,
@@ -175,6 +191,35 @@ def host_network_env(environ):
         A dict of environment variable settings.
     """
     return {k: environ[k] for k in NETWORK_HOST_SETTINGS if k in environ}
+
+def host_vcs_env(environ):
+    """
+    Returns the host's VCS settings for running the go command.
+
+    Forwarded by go_deps and go_repository so Go can locate and configure VCS
+    tools for direct fetches without persisting host paths in go.env.
+
+    Args:
+        environ: the host environment, usually ctx.os.environ.
+
+    Returns:
+        A dict of environment variable settings.
+    """
+    env = {k: environ[k] for k in VCS_HOST_SETTINGS if k in environ}
+
+    # https://git-scm.com/docs/git-config/2.47.0#Documentation/git-config.txt-GITCONFIGCOUNT
+    count = environ.get("GIT_CONFIG_COUNT")
+    if count:
+        if not count.isdigit():
+            fail("GIT_CONFIG_COUNT has to be a non-negative integer")
+        count = int(count)
+        for i in range(count):
+            for name in ("GIT_CONFIG_KEY_%d" % i, "GIT_CONFIG_VALUE_%d" % i):
+                if name not in environ:
+                    fail("%s is not defined as an environment variable, but you asked for GIT_CONFIG_COUNT=%d" % (name, count))
+                env[name] = environ[name]
+
+    return env
 
 def write_go_env_file(ctx, env_dict):
     """Writes a go.env file that can be read by Go or read_go_env_file"""

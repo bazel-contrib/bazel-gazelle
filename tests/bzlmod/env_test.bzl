@@ -1,7 +1,7 @@
 """Unit tests for //internal:env.bzl"""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//internal:env.bzl", "compute_env", "host_network_env", "resolve_go_env")
+load("//internal:env.bzl", "compute_env", "host_network_env", "host_vcs_env", "resolve_go_env")
 
 # Settings reported by the mocked 'go env', as the go command computes them
 # from the host environment and 'go env -w'.
@@ -147,6 +147,85 @@ def _host_network_env_test_impl(ctx):
 
 host_network_env_test = unittest.make(_host_network_env_test_impl)
 
+def _host_vcs_env_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    asserts.equals(env, {}, host_vcs_env({}))
+    asserts.equals(
+        env,
+        {
+            "HOME": "/home/user",
+            "PATH": "/usr/bin",
+        },
+        host_vcs_env(_ENVIRON),
+    )
+
+    vcs_environ = {
+        "GIT_CONFIG": "/etc/gitconfig",
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_GLOBAL": "/home/user/.gitconfig",
+        "GIT_CONFIG_KEY_0": "url.ssh://git@example.com/.insteadOf",
+        "GIT_CONFIG_KEY_1": "http.extraHeader",
+        "GIT_CONFIG_KEY_2": "ignored.out.of.range",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_SYSTEM": "/etc/gitconfig",
+        "GIT_CONFIG_VALUE_0": "https://example.com/",
+        "GIT_CONFIG_VALUE_1": "Authorization: Bearer token",
+        "GIT_CONFIG_VALUE_2": "ignored",
+        "GIT_SSH": "/usr/bin/ssh",
+        "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
+        "GIT_SSL_CAINFO": "/etc/ssl/git-ca.pem",
+        "GOFLAGS": "-mod=vendor",
+        "HOME": "/home/user",
+        "HTTPS_PROXY": "http://proxy.example.com:3128",
+        "PATH": "/usr/bin:/bin",
+        "SSH_AUTH_SOCK": "/tmp/ssh-agent.sock",
+        "SSL_CERT_FILE": "/etc/ssl/ca.pem",
+    }
+    asserts.equals(
+        env,
+        {
+            "GIT_CONFIG": "/etc/gitconfig",
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_GLOBAL": "/home/user/.gitconfig",
+            "GIT_CONFIG_KEY_0": "url.ssh://git@example.com/.insteadOf",
+            "GIT_CONFIG_KEY_1": "http.extraHeader",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": "/etc/gitconfig",
+            "GIT_CONFIG_VALUE_0": "https://example.com/",
+            "GIT_CONFIG_VALUE_1": "Authorization: Bearer token",
+            "GIT_SSH": "/usr/bin/ssh",
+            "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
+            "GIT_SSL_CAINFO": "/etc/ssl/git-ca.pem",
+            "HOME": "/home/user",
+            "PATH": "/usr/bin:/bin",
+            "SSH_AUTH_SOCK": "/tmp/ssh-agent.sock",
+        },
+        host_vcs_env(vcs_environ),
+    )
+
+    asserts.equals(
+        env,
+        {"GIT_CONFIG_COUNT": ""},
+        host_vcs_env({
+            "GIT_CONFIG_COUNT": "",
+            "GIT_CONFIG_KEY_0": "ignored",
+        }),
+    )
+    asserts.equals(
+        env,
+        {"GIT_CONFIG_COUNT": "0"},
+        host_vcs_env({
+            "GIT_CONFIG_COUNT": "0",
+            "GIT_CONFIG_KEY_0": "ignored",
+            "GIT_CONFIG_VALUE_0": "ignored",
+        }),
+    )
+
+    return unittest.end(env)
+
+host_vcs_env_test = unittest.make(_host_vcs_env_test_impl)
+
 def _resolve_go_env_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -228,5 +307,6 @@ def env_test_suite(name):
         name,
         compute_env_test,
         host_network_env_test,
+        host_vcs_env_test,
         resolve_go_env_test,
     )
