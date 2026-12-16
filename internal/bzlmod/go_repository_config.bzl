@@ -137,8 +137,9 @@ def _go_repository_config_impl(ctx):
 
     # Merge explicit settings from go_deps.config over the environment computed
     # by go_repository_cache. This is done here rather than in go_deps so that
-    # go_deps doesn't need the cache repo, which runs 'go env' and so forces
-    # the Go SDK to be downloaded, when Go might not be part of the build.
+    # go_deps in fast mode doesn't need the cache repo when Go might not be
+    # part of the build. Neither repo resolves the Go SDK unless a host cache
+    # is on (see compute_env).
     cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
     go_env = parse_go_env_file(ctx, cache_go_env_label) | ctx.attr.go_env_overrides
     write_go_env_file(ctx, go_env)

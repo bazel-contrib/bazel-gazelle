@@ -245,12 +245,11 @@ def _go_repository_impl(ctx):
     else:
         env = read_go_env_file(ctx, go_env_cache)
 
-    # Proxy, sumdb, and auth settings come from go.env, which
-    # go_repository_cache computes from 'go env' (see compute_env), so that
-    # go_deps, go_repository, and @rules_go//go use the same values. The host's
-    # HTTP proxy and TLS settings can't be persisted there, so they are read
-    # from the host environment, like the settings needed to run VCS tools for
-    # modules that no proxy serves.
+    # Proxy, sumdb, and auth settings come from go.env where they are set
+    # explicitly, and otherwise from 'go env' (see resolve_go_env), like in
+    # go_deps. The host's HTTP proxy and TLS settings can't be persisted in
+    # go.env, so they are read from the host environment, like the settings
+    # needed to run VCS tools for modules that no proxy serves.
     # TODO(jayconrod): gazelle in go_repository mode should probably
     # not go out to the network at all. This means *the build*
     # goes out to the network. We tolerate this for downloading
