@@ -11,8 +11,8 @@ github.com/bazel-contrib/buildtools/v10/tables
 # github.com/bazelbuild/buildtools v1.0.0-rc.1
 ## explicit; go 1.26.0
 github.com/bazelbuild/buildtools/build
-# github.com/bazelbuild/rules_go v0.59.0
-## explicit; go 1.22.0
+# github.com/bazelbuild/rules_go v0.64.0
+## explicit; go 1.25.0
 github.com/bazelbuild/rules_go/go/runfiles
 github.com/bazelbuild/rules_go/go/tools/bazel
 github.com/bazelbuild/rules_go/go/tools/bazel_testing
