@@ -131,9 +131,9 @@ def go_deps_impl(module_ctx):
         if module_ctx.failed():
             return None
     else:
-        # Don't read the cache repo's go.env in fast mode: go_repository_cache
-        # runs 'go env', which forces the Go SDK to be downloaded. In fast mode,
-        # we want to avoid downloading the Go SDK unless Go is actually part of
+        # Don't resolve the Go environment in fast mode: resolve_go_env runs
+        # 'go env', which forces the Go SDK to be downloaded. In fast mode, we
+        # want to avoid downloading the Go SDK unless Go is actually part of
         # the build.
         go_exec_env = None
         go_tool = None

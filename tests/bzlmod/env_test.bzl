@@ -25,21 +25,29 @@ _ENVIRON = {
     "SSL_CERT_FILE": "/etc/ssl/ca.pem",
 }
 
-def _mock_ctx(environ, go_env, os_name = "linux"):
+def _mock_ctx(environ, go_env, os_name = "linux", sdk_allowed = True):
     """Mocks the parts of repository_ctx that compute_env and resolve_go_env use.
 
     Args:
         environ: the host environment.
         go_env: the settings reported by 'go env'.
         os_name: the value of repository_ctx.os.name.
+        sdk_allowed: whether the caller may resolve a path in the Go SDK or
+            run the go command. A path in the SDK repo materializes all of it.
 
     Returns:
         a struct that can be passed to compute_env or resolve_go_env.
     """
 
-    def execute(arguments, **_kwargs):
+    def execute(arguments, environment = {}, **_kwargs):
+        if not sdk_allowed:
+            fail("unexpected command without the Go SDK: {}".format(arguments))
         if arguments[1:3] != ["env", "-json"]:
             fail("unexpected command: {}".format(arguments))
+
+        # A go.mod file in the working directory must not select a toolchain.
+        if environment.get("GOTOOLCHAIN") != "local":
+            fail("'go env' ran without GOTOOLCHAIN=local")
         return struct(
             return_code = 0,
             stdout = json.encode({name: go_env.get(name, "") for name in arguments[3:]}),
@@ -49,6 +57,8 @@ def _mock_ctx(environ, go_env, os_name = "linux"):
     def path(label):
         if str(label).endswith("go.env"):
             return struct(_name = "/cache/go.env", dirname = struct(_name = "/cache"))
+        if not sdk_allowed:
+            fail("unexpected path in the Go SDK: {}".format(label))
         return struct(_name = "/sdk/ROOT", dirname = struct(_name = "/sdk"))
 
     return struct(
@@ -62,46 +72,56 @@ def _mock_ctx(environ, go_env, os_name = "linux"):
 def _compute_env_test_impl(ctx):
     env = unittest.begin(ctx)
 
-    # Download settings come from 'go env'. Nothing is taken from the host
-    # environment directly: HTTP proxy and TLS settings are not persisted, and
-    # neither is PATH.
+    # Without a host cache, compute_env neither resolves the Go SDK nor runs
+    # 'go env'. Under remote execution with the remote repo contents cache,
+    # the SDK then stays off the host unless a rule runs the go command.
+    # resolve_go_env reads the download settings in each such rule.
     asserts.equals(
         env,
         {
-            "GOAUTH": "netrc",
-            "GONOPROXY": "corp.example.com/*",
-            "GONOSUMDB": "corp.example.com/*",
-            "GOPRIVATE": "corp.example.com/*",
-            "GOPROXY": "https://proxy.example.com,direct",
-            "GOROOT": "/sdk",
             "GOROOT_LABEL": str(Label("@go_sdk//:ROOT")),
-            "GOSUMDB": "off",
             "GOTOOLCHAIN": "local",
         },
-        compute_env(_mock_ctx(_ENVIRON, _GO_ENV), go_sdk_name = "@go_sdk"),
+        compute_env(_mock_ctx(_ENVIRON, _GO_ENV, sdk_allowed = False), go_sdk_name = "@go_sdk"),
     )
 
-    # Explicit settings take precedence, GONOPROXY and GONOSUMDB follow an
-    # explicit GOPRIVATE, and other variables can still be inherited.
+    # Explicit settings are kept, GONOPROXY and GONOSUMDB follow an explicit
+    # GOPRIVATE, and other variables can still be inherited.
     asserts.equals(
         env,
         {
-            "GOAUTH": "netrc",
             "GONOPROXY": "example.com/*",
             "GONOSUMDB": "example.com/*",
             "GOPRIVATE": "example.com/*",
-            "GOPROXY": "https://proxy.example.com,direct",
-            "GOROOT": "/sdk",
             "GOROOT_LABEL": str(Label("@go_sdk//:ROOT")),
-            "GOSUMDB": "off",
             "GOTOOLCHAIN": "local",
             "PATH": "/usr/bin",
         },
         compute_env(
-            _mock_ctx(_ENVIRON, _GO_ENV),
+            _mock_ctx(_ENVIRON, _GO_ENV, sdk_allowed = False),
             go_sdk_name = "@go_sdk",
             go_env = {"GOPRIVATE": "example.com/*"},
             go_env_inherit = ["PATH"],
+        ),
+    )
+
+    # A host cache needs 'go env' for its directories. The download settings
+    # are still left to resolve_go_env. Nothing is taken from the host
+    # environment directly: HTTP proxy and TLS settings are not persisted,
+    # and neither is PATH.
+    asserts.equals(
+        env,
+        {
+            "GOCACHE": "/home/user/.cache/go-build",
+            "GOMODCACHE": "/home/user/go/pkg/mod",
+            "GOPATH": "/home/user/go",
+            "GOROOT": "/sdk",
+            "GOROOT_LABEL": str(Label("@go_sdk//:ROOT")),
+            "GOTOOLCHAIN": "local",
+        },
+        compute_env(
+            _mock_ctx(_ENVIRON | {"GO_REPOSITORY_USE_HOST_CACHE": "1"}, _GO_ENV),
+            go_sdk_name = "@go_sdk",
         ),
     )
 
@@ -169,6 +189,35 @@ def _resolve_go_env_test_impl(ctx):
                 "/cache/go.env",
             ),
         )
+
+    # A rule that is about to run the go command reads each download setting
+    # that go.env lacks from 'go env', so 'go env -w' is honored. An explicit
+    # setting in go.env wins.
+    asserts.equals(
+        env,
+        {
+            "GOAUTH": "netrc",
+            "GOCACHE": "/cache/gocache",
+            "GONOPROXY": "corp.example.com/*",
+            "GONOSUMDB": "corp.example.com/*",
+            "GOPATH": "/cache",
+            "GOPRIVATE": "corp.example.com/*",
+            "GOPROXY": "https://mirror.example.com",
+            "GOROOT": "/sdk",
+            "GOROOT_LABEL": "@go_sdk//:ROOT",
+            "GOSUMDB": "off",
+            "GOTOOLCHAIN": "local",
+        },
+        resolve_go_env(
+            _mock_ctx({}, _GO_ENV),
+            {
+                "GOPROXY": "https://mirror.example.com",
+                "GOROOT_LABEL": "@go_sdk//:ROOT",
+                "GOTOOLCHAIN": "local",
+            },
+            "/cache/go.env",
+        ),
+    )
 
     return unittest.end(env)
 
