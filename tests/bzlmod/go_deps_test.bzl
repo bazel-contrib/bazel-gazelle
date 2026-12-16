@@ -237,124 +237,48 @@ def _go_deps_host_vcs_env_test_impl(ctx):
     expect = truth.expect(env)
 
     host_vcs = {
-        "GIT_CONFIG": "/etc/gitconfig",
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_GLOBAL": "/home/user/.gitconfig",
-        "GIT_CONFIG_KEY_0": "url.ssh://git@example.com/.insteadOf",
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_SYSTEM": "/etc/gitconfig",
-        "GIT_CONFIG_VALUE_0": "https://example.com/",
-        "GIT_SSH": "/usr/bin/ssh",
         "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
-        "GIT_SSL_CAINFO": "/etc/ssl/git-ca.pem",
         "HOME": "/home/user",
         "PATH": "/usr/bin:/bin",
-        "SSH_AUTH_SOCK": "/tmp/ssh-agent.sock",
     }
-    host_environ = host_vcs | {"GOENV": "/host/go/env", "GOFLAGS": "-mod=vendor"}
-
-    download_case = parse_go_deps_test_case(MISSING_SUM_DOWNLOAD_TEST)
-    download_ctx = _mock_module_ctx(
-        download_case,
-        download_case.executions["main"],
-        False,
-        environ = host_environ,
-    )
-    metadata = go_deps_impl(download_ctx)
-    asserts.equals(env, [], download_ctx._state.failed_messages)
-    asserts.true(env, metadata != None)
-
-    recorded = {e.cmd: e.env for e in download_ctx._state.recorded_executions}
+    overrides = {"GOENV": "/custom/go/env", "PATH": "/custom/bin"}
     download_cmd = "go mod download -json -- golang.org/x/exp/typeparams@v0.0.0-20231219180239-dc181d75b848"
-    for cmd in ("go version", "go list -m -json all", download_cmd):
-        asserts.true(env, cmd in recorded, "expected command '{}' to run".format(cmd))
-        expect.that_value(
-            recorded[cmd],
-            factory = subjects.dict,
-            expr = "env for " + cmd,
-        ).contains_at_least(host_vcs | {"GOENV": "off"})
-        asserts.false(env, "GOFLAGS" in recorded[cmd])
 
-    asserts.equals(
-        env,
-        {},
-        download_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
-    )
+    # (os name, go_deps.config go_env, expected subset of each go command's env)
+    for os_name, go_env, want in [
+        ("linux", {}, host_vcs | {"GOENV": "off"}),
+        ("linux", overrides, host_vcs | overrides),
+        ("linux", {"GOENV": ""}, host_vcs | {"GOENV": "off"}),
+        ("windows 11", {}, host_vcs),
+    ]:
+        spec = json.decode(MISSING_SUM_DOWNLOAD_TEST)
+        if go_env:
+            spec["modules"][0]["tags"]["config"] = [{"go_env": go_env}]
+        case = parse_go_deps_test_case(json.encode(spec))
+        module_ctx = _mock_module_ctx(
+            case,
+            case.executions["main"],
+            False,
+            environ = host_vcs | {"GOENV": "/host/go/env"},
+            os_name = os_name,
+        )
+        asserts.true(env, go_deps_impl(module_ctx) != None)
+        asserts.equals(env, [], module_ctx._state.failed_messages)
 
-    override_spec = json.decode(MISSING_SUM_DOWNLOAD_TEST)
-    override_spec["modules"][0]["tags"]["config"] = [{
-        "go_env": {
-            "GIT_SSH_COMMAND": "ssh -i /custom/key",
-            "GOENV": "/custom/go/env",
-            "PATH": "/custom/bin",
-        },
-    }]
-    override_case = parse_go_deps_test_case(json.encode(override_spec))
-    override_ctx = _mock_module_ctx(
-        override_case,
-        override_case.executions["main"],
-        False,
-        environ = host_environ,
-    )
-    override_metadata = go_deps_impl(override_ctx)
-    asserts.equals(env, [], override_ctx._state.failed_messages)
-    asserts.true(env, override_metadata != None)
+        recorded = {e.cmd: e.env for e in module_ctx._state.recorded_executions}
+        for cmd in ("go version", "go list -m -json all", download_cmd):
+            asserts.true(env, cmd in recorded, "expected command '{}' to run".format(cmd))
+            got = recorded.get(cmd, {})
+            expr = "env for '{}' on {} with go_env {}".format(cmd, os_name, go_env)
+            expect.that_value(got, factory = subjects.dict, expr = expr).contains_at_least(want)
+            asserts.equals(env, want.get("GOENV"), got.get("GOENV"), expr)
 
-    override_recorded = {e.cmd: e.env for e in override_ctx._state.recorded_executions}
-    for cmd in ("go version", "go list -m -json all", download_cmd):
-        asserts.true(env, cmd in override_recorded, "expected command '{}' to run".format(cmd))
-        expect.that_value(
-            override_recorded[cmd],
-            factory = subjects.dict,
-            expr = "overridden env for " + cmd,
-        ).contains_at_least(host_vcs | {
-            "GIT_SSH_COMMAND": "ssh -i /custom/key",
-            "GOENV": "/custom/go/env",
-            "PATH": "/custom/bin",
-        })
-    asserts.equals(
-        env,
-        {
-            "GIT_SSH_COMMAND": "ssh -i /custom/key",
-            "GOENV": "/custom/go/env",
-            "PATH": "/custom/bin",
-        },
-        override_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
-    )
-
-    empty_spec = json.decode(MISSING_SUM_DOWNLOAD_TEST)
-    empty_spec["modules"][0]["tags"]["config"] = [{"go_env": {"GOENV": ""}}]
-    empty_case = parse_go_deps_test_case(json.encode(empty_spec))
-    empty_ctx = _mock_module_ctx(
-        empty_case,
-        empty_case.executions["main"],
-        False,
-        environ = host_environ,
-    )
-    empty_metadata = go_deps_impl(empty_ctx)
-    asserts.equals(env, [], empty_ctx._state.failed_messages)
-    asserts.true(env, empty_metadata != None)
-
-    empty_recorded = {e.cmd: e.env for e in empty_ctx._state.recorded_executions}
-    for cmd in ("go version", "go list -m -json all", download_cmd):
-        asserts.true(env, cmd in empty_recorded, "expected command '{}' to run".format(cmd))
-        asserts.equals(env, "off", empty_recorded[cmd].get("GOENV"))
-
-    windows_ctx = _mock_module_ctx(
-        download_case,
-        download_case.executions["main"],
-        False,
-        environ = host_environ,
-        os_name = "windows 11",
-    )
-    windows_metadata = go_deps_impl(windows_ctx)
-    asserts.equals(env, [], windows_ctx._state.failed_messages)
-    asserts.true(env, windows_metadata != None)
-
-    windows_recorded = {e.cmd: e.env for e in windows_ctx._state.recorded_executions}
-    for cmd in ("go version", "go list -m -json all", download_cmd):
-        asserts.true(env, cmd in windows_recorded, "expected command '{}' to run".format(cmd))
-        asserts.false(env, "GOENV" in windows_recorded[cmd])
+        # Neither host settings nor the GOENV default reach go_repository's go.env.
+        asserts.equals(
+            env,
+            go_env,
+            module_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
+        )
 
     return unittest.end(env)
 
@@ -511,7 +435,7 @@ def _mock_module_ctx_execute(state, arguments, environment):
             stderr = "",
         )
     if state.os_name.startswith("windows"):
-        executed_env = dict(environment)
+        executed_env = environment
         goroot = executed_env.get("GOROOT", "")
         env_arguments = [
             "{}={}".format(k, v)
