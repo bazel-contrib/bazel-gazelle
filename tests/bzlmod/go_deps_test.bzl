@@ -241,15 +241,17 @@ def _go_deps_host_vcs_env_test_impl(ctx):
         "HOME": "/home/user",
         "PATH": "/usr/bin:/bin",
     }
+    cache_go_env = {"GIT_SSH_COMMAND": "ssh -F /cache/ssh_config"}
+    inherited = host_vcs | cache_go_env  # cache go.env wins
     overrides = {"GOENV": "/custom/go/env", "PATH": "/custom/bin"}
     download_cmd = "go mod download -json -- golang.org/x/exp/typeparams@v0.0.0-20231219180239-dc181d75b848"
 
     # (os name, go_deps.config go_env, expected subset of each go command's env)
     for os_name, go_env, want in [
-        ("linux", {}, host_vcs | {"GOENV": "off"}),
-        ("linux", overrides, host_vcs | overrides),
-        ("linux", {"GOENV": ""}, host_vcs | {"GOENV": "off"}),
-        ("windows 11", {}, host_vcs),
+        ("linux", {}, inherited | {"GOENV": "off"}),
+        ("linux", overrides, inherited | overrides),
+        ("linux", {"GOENV": ""}, inherited | {"GOENV": "off"}),
+        ("windows 11", {}, inherited),
     ]:
         spec = json.decode(MISSING_SUM_DOWNLOAD_TEST)
         if go_env:
@@ -260,6 +262,7 @@ def _go_deps_host_vcs_env_test_impl(ctx):
             case.executions["main"],
             False,
             environ = host_vcs | {"GOENV": "/host/go/env"},
+            cache_go_env = cache_go_env,
             os_name = os_name,
         )
         asserts.true(env, go_deps_impl(module_ctx) != None)
@@ -310,12 +313,13 @@ def go_deps_test_suite(name):
         tests = [":" + test_name, ":" + vcs_env_test_name],
     )
 
-def _mock_module_ctx(case, executions, isolated, isolate_module = None, environ = {}, os_name = "linux"):
+def _mock_module_ctx(case, executions, isolated, isolate_module = None, environ = {}, os_name = "linux", cache_go_env = {}):
     state = struct(
         case = case,
         repos = {},
         environ = environ,
         os_name = os_name,
+        cache_go_env = cache_go_env,
         files = {},
         executions = executions,
         recorded_executions = [],
@@ -540,7 +544,7 @@ GOROOT_LABEL=@go_sdk//:ROOT
 GOPROXY=https://proxy.golang.org,direct
 GOPRIVATE=
 GONOPROXY=
-"""
+""" + "".join(["{}={}\n".format(k, v) for k, v in state.cache_go_env.items()])
     if filename in state.files:
         # file written with module_ctx.file
         return state.files[filename]
