@@ -322,6 +322,24 @@ def _go_deps_host_vcs_env_test_impl(ctx):
         override_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
     )
 
+    empty_spec = json.decode(MISSING_SUM_DOWNLOAD_TEST)
+    empty_spec["modules"][0]["tags"]["config"] = [{"go_env": {"GOENV": ""}}]
+    empty_case = parse_go_deps_test_case(json.encode(empty_spec))
+    empty_ctx = _mock_module_ctx(
+        empty_case,
+        empty_case.executions["main"],
+        False,
+        environ = host_environ,
+    )
+    empty_metadata = go_deps_impl(empty_ctx)
+    asserts.equals(env, [], empty_ctx._state.failed_messages)
+    asserts.true(env, empty_metadata != None)
+
+    empty_recorded = {e.cmd: e.env for e in empty_ctx._state.recorded_executions}
+    for cmd in ("go version", "go list -m -json all", download_cmd):
+        asserts.true(env, cmd in empty_recorded, "expected command '{}' to run".format(cmd))
+        asserts.equals(env, "off", empty_recorded[cmd].get("GOENV"))
+
     windows_ctx = _mock_module_ctx(
         download_case,
         download_case.executions["main"],
