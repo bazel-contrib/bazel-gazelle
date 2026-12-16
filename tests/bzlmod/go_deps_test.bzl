@@ -251,7 +251,7 @@ def _go_deps_host_vcs_env_test_impl(ctx):
         "PATH": "/usr/bin:/bin",
         "SSH_AUTH_SOCK": "/tmp/ssh-agent.sock",
     }
-    host_environ = host_vcs | {"GOFLAGS": "-mod=vendor"}
+    host_environ = host_vcs | {"GOENV": "/host/go/env", "GOFLAGS": "-mod=vendor"}
 
     download_case = parse_go_deps_test_case(MISSING_SUM_DOWNLOAD_TEST)
     download_ctx = _mock_module_ctx(
@@ -266,13 +266,13 @@ def _go_deps_host_vcs_env_test_impl(ctx):
 
     recorded = {e.cmd: e.env for e in download_ctx._state.recorded_executions}
     download_cmd = "go mod download -json -- golang.org/x/exp/typeparams@v0.0.0-20231219180239-dc181d75b848"
-    for cmd in ("go list -m -json all", download_cmd):
+    for cmd in ("go version", "go list -m -json all", download_cmd):
         asserts.true(env, cmd in recorded, "expected command '{}' to run".format(cmd))
         expect.that_value(
             recorded[cmd],
             factory = subjects.dict,
             expr = "env for " + cmd,
-        ).contains_at_least(host_vcs)
+        ).contains_at_least(host_vcs | {"GOENV": "off"})
         asserts.false(env, "GOFLAGS" in recorded[cmd])
 
     asserts.equals(
@@ -281,10 +281,11 @@ def _go_deps_host_vcs_env_test_impl(ctx):
         download_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
     )
 
-    override_spec = json.decode(MODULE_TEST)
+    override_spec = json.decode(MISSING_SUM_DOWNLOAD_TEST)
     override_spec["modules"][0]["tags"]["config"] = [{
         "go_env": {
             "GIT_SSH_COMMAND": "ssh -i /custom/key",
+            "GOENV": "/custom/go/env",
             "PATH": "/custom/bin",
         },
     }]
@@ -300,22 +301,42 @@ def _go_deps_host_vcs_env_test_impl(ctx):
     asserts.true(env, override_metadata != None)
 
     override_recorded = {e.cmd: e.env for e in override_ctx._state.recorded_executions}
-    expect.that_value(
-        override_recorded["go list -m -json all"],
-        factory = subjects.dict,
-        expr = "overridden env for go list -m -json all",
-    ).contains_at_least(host_vcs | {
-        "GIT_SSH_COMMAND": "ssh -i /custom/key",
-        "PATH": "/custom/bin",
-    })
+    for cmd in ("go version", "go list -m -json all", download_cmd):
+        asserts.true(env, cmd in override_recorded, "expected command '{}' to run".format(cmd))
+        expect.that_value(
+            override_recorded[cmd],
+            factory = subjects.dict,
+            expr = "overridden env for " + cmd,
+        ).contains_at_least(host_vcs | {
+            "GIT_SSH_COMMAND": "ssh -i /custom/key",
+            "GOENV": "/custom/go/env",
+            "PATH": "/custom/bin",
+        })
     asserts.equals(
         env,
         {
             "GIT_SSH_COMMAND": "ssh -i /custom/key",
+            "GOENV": "/custom/go/env",
             "PATH": "/custom/bin",
         },
         override_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
     )
+
+    windows_ctx = _mock_module_ctx(
+        download_case,
+        download_case.executions["main"],
+        False,
+        environ = host_environ,
+        os_name = "windows 11",
+    )
+    windows_metadata = go_deps_impl(windows_ctx)
+    asserts.equals(env, [], windows_ctx._state.failed_messages)
+    asserts.true(env, windows_metadata != None)
+
+    windows_recorded = {e.cmd: e.env for e in windows_ctx._state.recorded_executions}
+    for cmd in ("go version", "go list -m -json all", download_cmd):
+        asserts.true(env, cmd in windows_recorded, "expected command '{}' to run".format(cmd))
+        asserts.false(env, "GOENV" in windows_recorded[cmd])
 
     return unittest.end(env)
 
@@ -347,11 +368,12 @@ def go_deps_test_suite(name):
         tests = [":" + test_name, ":" + vcs_env_test_name],
     )
 
-def _mock_module_ctx(case, executions, isolated, isolate_module = None, environ = {}):
+def _mock_module_ctx(case, executions, isolated, isolate_module = None, environ = {}, os_name = "linux"):
     state = struct(
         case = case,
         repos = {},
         environ = environ,
+        os_name = os_name,
         files = {},
         executions = executions,
         recorded_executions = [],
@@ -369,7 +391,7 @@ def _mock_module_ctx(case, executions, isolated, isolate_module = None, environ 
         os = struct(
             arch = "arm64",
             environ = environ,
-            name = "linux",
+            name = os_name,
         ),
         execute = lambda arguments, environment = {}, working_directory = "": _mock_module_ctx_execute(state, arguments, environment),
         declare_repo = lambda rule, *, name, **kwargs: _mock_module_ctx_declare_repo(state, rule, name = name, **kwargs),
@@ -464,32 +486,44 @@ _HOST_GO_ENV = {
 }
 
 def _mock_module_ctx_execute(state, arguments, environment):
-    if len(arguments) > 3 and arguments[0].endswith("/bin/go") and arguments[1:3] == ["env", "-json"]:
+    if len(arguments) > 3 and arguments[0].endswith(("/bin/go", "/bin/go.exe")) and arguments[1:3] == ["env", "-json"]:
         return struct(
             return_code = 0,
             stdout = json.encode({name: _HOST_GO_ENV.get(name, "") for name in arguments[3:]}),
             stderr = "",
         )
-    if len(environment) > 0:
-        fail("test case {}: environment was not empty; expected all environment variables to be passed through 'env -i'".format(state.case.name))
-    if len(arguments) < 3 or arguments[0] != "env" or arguments[1] != "-i":
-        fail("test case {}: executions expected to start with 'env -i'".format(state.case.name))
-    arguments = arguments[2:]
-    env_arguments = []
-    executed_env = {}
-    goroot = ""
-    for i, argument in enumerate(arguments):
-        if "=" not in argument:
-            arguments = arguments[i:]
-            break
-        k, _, v = argument.partition("=")
-        executed_env[k] = v
-        if k == "GOROOT":
-            goroot = v
-        if k not in ("GOROOT", "GOPATH", "GOCACHE"):
-            env_arguments.append(argument)
-    if arguments[0] == goroot + "/bin/go":
-        arguments[0] = "go"
+    if state.os_name.startswith("windows"):
+        executed_env = dict(environment)
+        goroot = executed_env.get("GOROOT", "")
+        env_arguments = [
+            "{}={}".format(k, v)
+            for k, v in executed_env.items()
+            if k not in ("GOROOT", "GOPATH", "GOCACHE")
+        ]
+        arguments = list(arguments)
+        if arguments[0] == goroot + "/bin/go.exe":
+            arguments[0] = "go"
+    else:
+        if len(environment) > 0:
+            fail("test case {}: environment was not empty; expected all environment variables to be passed through 'env -i'".format(state.case.name))
+        if len(arguments) < 3 or arguments[0] != "env" or arguments[1] != "-i":
+            fail("test case {}: executions expected to start with 'env -i'".format(state.case.name))
+        arguments = arguments[2:]
+        env_arguments = []
+        executed_env = {}
+        goroot = ""
+        for i, argument in enumerate(arguments):
+            if "=" not in argument:
+                arguments = arguments[i:]
+                break
+            k, _, v = argument.partition("=")
+            executed_env[k] = v
+            if k == "GOROOT":
+                goroot = v
+            if k not in ("GOROOT", "GOPATH", "GOCACHE"):
+                env_arguments.append(argument)
+        if arguments[0] == goroot + "/bin/go":
+            arguments[0] = "go"
 
     cmd_without_env = " ".join(arguments)
     state.recorded_executions.append(struct(cmd = cmd_without_env, env = executed_env))

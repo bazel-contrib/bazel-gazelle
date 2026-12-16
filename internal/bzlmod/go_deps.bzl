@@ -119,11 +119,17 @@ def go_deps_impl(module_ctx):
         # may download go.mod files and verify checksums, so like go_repository,
         # pass the host's HTTP proxy, TLS, and VCS settings through. Explicit
         # settings from the cache repo and go_deps.config take precedence.
+        # On Unix (env -i), git needs HOME, but go should ignore the user's go env file.
         cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
-        go_exec_env = host_network_env(module_ctx.os.environ) | host_vcs_env(module_ctx.os.environ) | resolve_go_env(
-            module_ctx,
-            parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
-            cache_go_env_label,
+        go_exec_env = (
+            host_network_env(module_ctx.os.environ) |
+            host_vcs_env(module_ctx.os.environ) |
+            ({} if module_ctx.os.name.startswith("windows") else {"GOENV": "off"}) |
+            resolve_go_env(
+                module_ctx,
+                parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
+                cache_go_env_label,
+            )
         )
         go_tool = go_exec_env["GOROOT"] + "/bin/go" + executable_extension(module_ctx)
         watch(module_ctx, go_tool)
