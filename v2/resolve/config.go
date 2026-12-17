@@ -35,14 +35,37 @@ func FindRuleWithOverride(c *config.Config, imp ImportSpec, lang string) (label.
 	if dep, ok := rc.findOverride(imp, lang); ok {
 		return dep, true
 	}
+	if len(rc.regexpOverrides) == 0 {
+		return label.NoLabel, false
+	}
+	// The regexp scan depends only on the import, the language and the
+	// regexpOverrides of rc, which never change after rc is built. The same
+	// import is resolved many times, so remember the answer, misses included.
+	key := overrideKey{imp: imp, lang: lang}
+	if r, ok := rc.regexpCache[key]; ok {
+		return r.dep, r.ok
+	}
+	dep, ok := rc.findRegexpOverride(imp, lang)
+	if rc.regexpCache == nil {
+		rc.regexpCache = make(map[overrideKey]regexpOverrideResult)
+	}
+	rc.regexpCache[key] = regexpOverrideResult{dep: dep, ok: ok}
+	return dep, ok
+}
+
+func (rc *resolveConfig) findRegexpOverride(imp ImportSpec, lang string) (label.Label, bool) {
 	for i := len(rc.regexpOverrides) - 1; i >= 0; i-- {
 		o := rc.regexpOverrides[i]
 		if o.matches(imp, lang) {
-			dep := o.resolveRegexpDep(imp)
-			return dep, true
+			return o.resolveRegexpDep(imp), true
 		}
 	}
 	return label.NoLabel, false
+}
+
+type regexpOverrideResult struct {
+	dep label.Label
+	ok  bool
 }
 
 type overrideKey struct {
@@ -83,6 +106,13 @@ type resolveConfig struct {
 	overrides       map[overrideKey]label.Label
 	regexpOverrides []regexpOverrideSpec
 	parent          *resolveConfig
+
+	// regexpCache remembers the result of scanning regexpOverrides for an
+	// import and language, including misses. A repository with many
+	// resolve_regexp directives would otherwise rescan all of them every time
+	// the same import is resolved. It is not safe for concurrent use: Gazelle
+	// resolves dependencies from a single goroutine.
+	regexpCache map[overrideKey]regexpOverrideResult
 }
 
 // newResolveConfig creates a new resolveConfig with the given overrides and

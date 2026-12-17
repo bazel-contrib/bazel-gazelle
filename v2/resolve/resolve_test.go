@@ -1,6 +1,9 @@
 package resolve
 
 import (
+	"fmt"
+	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
@@ -137,7 +140,159 @@ func TestFindRuleWithOverride_ParentTraversal(t *testing.T) {
 	}
 }
 
-func getConfig(t *testing.T, path string, directives []rule.Directive, parent *config.Config) *config.Config {
+func TestFindRuleWithOverride_RepeatedLookups(t *testing.T) {
+	cfg := getConfig(t, "", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go ^github.com/foo/(.*)$ @com_example//$1:replacement"},
+	}, nil)
+
+	for i := 0; i < 3; i++ {
+		got, found := FindRuleWithOverride(cfg, ImportSpec{Lang: "go", Imp: "github.com/foo/bar"}, "go")
+		if !found {
+			t.Fatalf("lookup %d: found = false, want true", i)
+		}
+		if diff := cmp.Diff(getTestLabel(t, "@com_example//bar:replacement"), got); diff != "" {
+			t.Errorf("lookup %d mismatch (-want +got):\n%s", i, diff)
+		}
+
+		got, found = FindRuleWithOverride(cfg, ImportSpec{Lang: "go", Imp: "github.com/other/bar"}, "go")
+		if found {
+			t.Fatalf("lookup %d: found = true for a non-matching import, want false (got %v)", i, got)
+		}
+	}
+}
+
+// A miss cached for a parent configuration must not hide a regexp override that
+// a child directory adds, and a hit cached for a child must not leak to the parent.
+func TestFindRuleWithOverride_CacheIsPerConfig(t *testing.T) {
+	rootCfg := getConfig(t, "", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go ^github.com/root/(.*)$ @com_example//root:replacement"},
+	}, nil)
+	childCfg := getConfig(t, "child", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go ^github.com/child/(.*)$ @com_example//child:replacement"},
+	}, rootCfg)
+	imp := ImportSpec{Lang: "go", Imp: "github.com/child/pkg"}
+
+	if _, found := FindRuleWithOverride(rootCfg, imp, "go"); found {
+		t.Fatal("root config: found = true, want false")
+	}
+	got, found := FindRuleWithOverride(childCfg, imp, "go")
+	if !found {
+		t.Fatal("child config: found = false, want true after a cached miss in the root config")
+	}
+	if diff := cmp.Diff(getTestLabel(t, "@com_example//child:replacement"), got); diff != "" {
+		t.Errorf("child config mismatch (-want +got):\n%s", diff)
+	}
+	if _, found := FindRuleWithOverride(rootCfg, imp, "go"); found {
+		t.Fatal("root config after child lookup: found = true, want false")
+	}
+}
+
+// The import language of the lookup is part of the cache key.
+func TestFindRuleWithOverride_CacheKeyIncludesLang(t *testing.T) {
+	cfg := getConfig(t, "", []rule.Directive{
+		{Key: "resolve_regexp", Value: "go py ^github.com/foo$ @com_example//foo:py_only"},
+	}, nil)
+	imp := ImportSpec{Lang: "go", Imp: "github.com/foo"}
+
+	for i := 0; i < 2; i++ {
+		if _, found := FindRuleWithOverride(cfg, imp, "go"); found {
+			t.Fatalf("round %d: lang go: found = true, want false", i)
+		}
+		got, found := FindRuleWithOverride(cfg, imp, "py")
+		if !found {
+			t.Fatalf("round %d: lang py: found = false, want true", i)
+		}
+		if diff := cmp.Diff(getTestLabel(t, "@com_example//foo:py_only"), got); diff != "" {
+			t.Errorf("round %d: lang py mismatch (-want +got):\n%s", i, diff)
+		}
+	}
+}
+
+// benchmarkDirectives returns n resolve_regexp directives for language "py".
+// The mix follows what generated directive lists tend to contain: mostly anchored
+// package prefixes, an alternation over a group of packages every tenth entry, and an
+// unanchored vendor pattern every twenty-fifth entry.
+func benchmarkDirectives(n int) []rule.Directive {
+	directives := make([]rule.Directive, 0, n)
+	for i := 0; i < n; i++ {
+		var pattern string
+		switch {
+		case i%25 == 0:
+			pattern = fmt.Sprintf("vendor%d.*_pb2(_grpc)?", i)
+		case i%10 == 0:
+			names := make([]string, 20)
+			for j := range names {
+				names[j] = fmt.Sprintf("group%d_pkg%d", i, j)
+			}
+			pattern = "^(" + strings.Join(names, "|") + ")(\\.|$)"
+		default:
+			pattern = fmt.Sprintf("^pkg%d(\\.|$)", i)
+		}
+		directives = append(directives, rule.Directive{
+			Key:   "resolve_regexp",
+			Value: fmt.Sprintf("py %s @pypi//dep%d", pattern, i),
+		})
+	}
+	return directives
+}
+
+// benchmarkMatchingImport returns an import that matches directive d of benchmarkDirectives.
+// The unique suffix keeps imports distinct when several pool entries share a directive.
+func benchmarkMatchingImport(d, unique int) string {
+	switch {
+	case d%25 == 0:
+		return fmt.Sprintf("vendor%d.service%d_pb2", d, unique)
+	case d%10 == 0:
+		return fmt.Sprintf("group%d_pkg3.sub%d.module", d, unique)
+	default:
+		return fmt.Sprintf("pkg%d.sub%d.module", d, unique)
+	}
+}
+
+// benchmarkImports returns a deterministic sequence of lookups. They are drawn from a pool
+// of unique imports with a Zipf distribution, because a few imports (standard library,
+// common third-party packages) are looked up far more often than the rest. About one in
+// five unique imports belongs to a directive; the others match nothing.
+func benchmarkImports(directives, unique, lookups int) []ImportSpec {
+	pool := make([]ImportSpec, unique)
+	for i := range pool {
+		imp := fmt.Sprintf("thirdparty%d.sub.module", i)
+		if i%5 == 0 {
+			imp = benchmarkMatchingImport((i/5)%directives, i)
+		}
+		pool[i] = ImportSpec{Lang: "py", Imp: imp}
+	}
+	rng := rand.New(rand.NewSource(1))
+	zipf := rand.NewZipf(rng, 1.2, 1, uint64(unique-1))
+	seq := make([]ImportSpec, lookups)
+	for i := range seq {
+		seq[i] = pool[zipf.Uint64()]
+	}
+	return seq
+}
+
+// BenchmarkFindRuleWithOverride compares the cached lookup with the uncached regexp
+// scan it replaces, for several directive counts.
+func BenchmarkFindRuleWithOverride(b *testing.B) {
+	for _, n := range []int{10, 100, 500} {
+		cfg := getConfig(b, "", benchmarkDirectives(n), nil)
+		seq := benchmarkImports(n, 5000, 1<<16)
+
+		b.Run(fmt.Sprintf("directives=%d/uncached", n), func(b *testing.B) {
+			rc := getResolveConfig(cfg)
+			for i := 0; b.Loop(); i++ {
+				rc.findRegexpOverride(seq[i%len(seq)], "py")
+			}
+		})
+		b.Run(fmt.Sprintf("directives=%d/cached", n), func(b *testing.B) {
+			for i := 0; b.Loop(); i++ {
+				FindRuleWithOverride(cfg, seq[i%len(seq)], "py")
+			}
+		})
+	}
+}
+
+func getConfig(t testing.TB, path string, directives []rule.Directive, parent *config.Config) *config.Config {
 	cfg := &config.Config{
 		Exts: map[string]interface{}{},
 	}
