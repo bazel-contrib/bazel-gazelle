@@ -130,9 +130,9 @@ def go_deps_impl(module_ctx):
             )
         )
 
-        # On Unix (env -i), git needs HOME, but go should ignore the user's go env
-        # file unless GOENV names one; go treats an empty GOENV as unset.
-        if not module_ctx.os.name.startswith("windows") and not go_exec_env.get("GOENV"):
+        # git needs HOME, but go should ignore the user's go env file unless
+        # GOENV names one; go treats an empty GOENV as unset.
+        if not go_exec_env.get("GOENV"):
             go_exec_env["GOENV"] = "off"
         go_tool = go_exec_env["GOROOT"] + "/bin/go" + executable_extension(module_ctx)
         watch(module_ctx, go_tool)
