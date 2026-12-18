@@ -327,7 +327,15 @@ Run %s to update BUILD.out and expected{Stdout,Stderr,ExitCode}.txt files.
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		cmd.Dir = workspaceRoot
-		cmd.Env = append(os.Environ(), fmt.Sprintf("BUILD_WORKSPACE_DIRECTORY=%v", workspaceRoot))
+		cmd.Env = append(
+			os.Environ(),
+			fmt.Sprintf("BUILD_WORKSPACE_DIRECTORY=%v", workspaceRoot),
+			// For unknown reasons, if we don’t set GOCOVERDIR, a
+			// warning message is printed to standard error in
+			// coverage mode, polluting the standard error
+			// comparison check.
+			"GOCOVERDIR="+t.TempDir(),
+		)
 		if err := cmd.Run(); err != nil {
 			var e *exec.ExitError
 			if !errors.As(err, &e) {
