@@ -169,10 +169,10 @@ var (
 
 // TestGazelleGenerationOnPath runs a full gazelle binary on a testdata directory.
 // With a test data directory of the form:
-// └── <testDataPath>
 //
+//	<testDataPath>
 //	└── some_test
-//	    ├── WORKSPACE
+//	    ├── MODULE.bazel
 //	    ├── README.md --> README describing what the test does.
 //	    ├── arguments.txt --> newline delimited list of arguments to pass in (ignored if empty).
 //	    ├── expectedStdout.txt --> Expected stdout for this test.
@@ -182,6 +182,10 @@ var (
 //	        └── sourceFile.foo
 //	        └── BUILD.in --> BUILD file prior to running gazelle.
 //	        └── BUILD.out --> BUILD file expected after running gazelle.
+//
+// For simple use cases, prefer the [gazelle_generation_test] macro.
+//
+// [gazelle_generation_test]: https://github.com/bazel-contrib/bazel-gazelle/blob/master/reference.md#gazelle_generation_test
 func TestGazelleGenerationOnPath(t *testing.T, args *TestGazelleGenerationArgs) {
 	t.Run(args.Name, func(t *testing.T) {
 		t.Helper() // Make the stack trace a little bit more clear.
