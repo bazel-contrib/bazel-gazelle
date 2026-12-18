@@ -232,7 +232,65 @@ def _run_go_deps_instance(env, expect, case, instance_name, isolated, isolate_mo
 
 go_deps_test = unittest.make(_go_deps_test_impl)
 
+def _go_deps_host_vcs_env_test_impl(ctx):
+    env = unittest.begin(ctx)
+    expect = truth.expect(env)
+
+    host_vcs = {
+        "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
+        "HOME": "/home/user",
+        "PATH": "/usr/bin:/bin",
+    }
+    cache_go_env = {"GIT_SSH_COMMAND": "ssh -F /cache/ssh_config"}
+    inherited = host_vcs | cache_go_env  # cache go.env wins
+    overrides = {"GOENV": "/custom/go/env", "PATH": "/custom/bin"}
+    download_cmd = "go mod download -json -- golang.org/x/exp/typeparams@v0.0.0-20231219180239-dc181d75b848"
+
+    # (go_deps.config go_env, expected subset of each go command's env)
+    for go_env, want in [
+        ({}, inherited | {"GOENV": "off"}),
+        (overrides, inherited | overrides),
+        ({"GOENV": ""}, inherited | {"GOENV": "off"}),
+    ]:
+        spec = json.decode(MISSING_SUM_DOWNLOAD_TEST)
+        if go_env:
+            spec["modules"][0]["tags"]["config"] = [{"go_env": go_env}]
+        case = parse_go_deps_test_case(json.encode(spec))
+        module_ctx = _mock_module_ctx(
+            case,
+            case.executions["main"],
+            False,
+            environ = host_vcs | {"GOENV": "/host/go/env"},
+            cache_go_env = cache_go_env,
+        )
+        asserts.true(env, go_deps_impl(module_ctx) != None)
+        asserts.equals(env, [], module_ctx._state.failed_messages)
+
+        recorded = {e.cmd: e.env for e in module_ctx._state.recorded_executions}
+        for cmd in ("go version", "go list -m -json all", download_cmd):
+            asserts.true(env, cmd in recorded, "expected command '{}' to run".format(cmd))
+            got = recorded.get(cmd, {})
+            expr = "env for '{}' with go_env {}".format(cmd, go_env)
+            expect.that_value(got, factory = subjects.dict, expr = expr).contains_at_least(want)
+
+        # Neither host settings nor the GOENV default reach go_repository's go.env.
+        asserts.equals(
+            env,
+            go_env,
+            module_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
+        )
+
+    return unittest.end(env)
+
+go_deps_host_vcs_env_test = unittest.make(_go_deps_host_vcs_env_test_impl)
+
 def go_deps_test_suite(name):
+    """Defines the go_deps tests and a test_suite that runs them.
+
+    Args:
+        name: name of the test_suite.
+    """
+
     # go_deps is a module extension, so its tests only run with Bzlmod. Labels
     # in test cases and messages use Bzlmod's canonical form.
     tags = [] if GAZELLE_IS_BAZEL_MODULE else ["manual"]
@@ -241,23 +299,29 @@ def go_deps_test_suite(name):
         name = test_name,
         tags = tags,
     )
+    vcs_env_test_name = name + "_host_vcs_env_test"
+    go_deps_host_vcs_env_test(
+        name = vcs_env_test_name,
+        tags = tags,
+    )
     native.test_suite(
         name = name,
         tags = tags,
-        tests = [":" + test_name],
+        tests = [":" + test_name, ":" + vcs_env_test_name],
     )
 
-def _mock_module_ctx(case, executions, isolated, isolate_module = None):
+def _mock_module_ctx(case, executions, isolated, isolate_module = None, environ = {}, cache_go_env = {}):
     state = struct(
         case = case,
         repos = {},
-        environ = {},
+        environ = environ,
+        cache_go_env = cache_go_env,
         files = {},
         executions = executions,
+        recorded_executions = [],
         printed_messages = [],
         failed_messages = [],
     )
-    environ = {}
     if isolated:
         modules = [_mock_isolated_module(isolate_module)]
     else:
@@ -376,21 +440,23 @@ def _mock_module_ctx_execute(state, arguments, environment):
         fail("test case {}: executions expected to start with 'env -i'".format(state.case.name))
     arguments = arguments[2:]
     env_arguments = []
+    executed_env = {}
     goroot = ""
     for i, argument in enumerate(arguments):
         if "=" not in argument:
             arguments = arguments[i:]
             break
-        if argument.startswith("GOROOT="):
-            goroot = argument[len("GOROOT="):]
-        if not (argument.startswith("GOROOT=") or
-                argument.startswith("GOPATH=") or
-                argument.startswith("GOCACHE=")):
+        k, _, v = argument.partition("=")
+        executed_env[k] = v
+        if k == "GOROOT":
+            goroot = v
+        if k not in ("GOROOT", "GOPATH", "GOCACHE"):
             env_arguments.append(argument)
     if arguments[0] == goroot + "/bin/go":
         arguments[0] = "go"
 
     cmd_without_env = " ".join(arguments)
+    state.recorded_executions.append(struct(cmd = cmd_without_env, env = executed_env))
     cmd = " ".join(env_arguments + arguments)
     if cmd_without_env == "go version":
         # Test cases don't need to include this command, since it would be
@@ -462,7 +528,7 @@ GOROOT_LABEL=@go_sdk//:ROOT
 GOPROXY=https://proxy.golang.org,direct
 GOPRIVATE=
 GONOPROXY=
-"""
+""" + "".join(["{}={}\n".format(k, v) for k, v in state.cache_go_env.items()])
     if filename in state.files:
         # file written with module_ctx.file
         return state.files[filename]

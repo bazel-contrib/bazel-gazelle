@@ -14,7 +14,7 @@
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("//internal:common.bzl", "env_execute", "executable_extension", "path_str", "watch")
-load("//internal:env.bzl", "host_network_env", "parse_go_env_file", "resolve_env", "resolve_go_env")
+load("//internal:env.bzl", "host_network_env", "host_vcs_env", "parse_go_env_file", "resolve_env", "resolve_go_env")
 load("//internal:go_repository.bzl", "go_repository")
 load(
     ":default_gazelle_overrides.bzl",
@@ -117,14 +117,23 @@ def go_deps_impl(module_ctx):
     if version_selection_mode == SLOW_CORRECT_MODE:
         # Resolve GOROOT and the cache directories to run the go tool. 'go list -m'
         # may download go.mod files and verify checksums, so like go_repository,
-        # pass the host's HTTP proxy and TLS settings through. Explicit settings
-        # from the cache repo and go_deps.config take precedence.
+        # pass the host's HTTP proxy, TLS, and VCS settings through. Explicit
+        # settings from the cache repo and go_deps.config take precedence.
         cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
-        go_exec_env = host_network_env(module_ctx.os.environ) | resolve_go_env(
-            module_ctx,
-            parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
-            cache_go_env_label,
+        go_exec_env = (
+            host_network_env(module_ctx.os.environ) |
+            host_vcs_env(module_ctx.os.environ) |
+            resolve_go_env(
+                module_ctx,
+                parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
+                cache_go_env_label,
+            )
         )
+
+        # git needs HOME, but go should ignore the user's go env file unless
+        # GOENV names one; go treats an empty GOENV as unset.
+        if not go_exec_env.get("GOENV"):
+            go_exec_env["GOENV"] = "off"
         go_tool = go_exec_env["GOROOT"] + "/bin/go" + executable_extension(module_ctx)
         watch(module_ctx, go_tool)
         go_version_str = _go_version(module_ctx, go_tool, go_exec_env)
