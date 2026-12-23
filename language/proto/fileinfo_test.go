@@ -32,6 +32,7 @@ func TestProtoRegexpGroupNames(t *testing.T) {
 		"service": serviceSubexpIndex,
 		"message": messageSubexpIndex,
 		"enum": enumSubexpIndex,
+		"brace":   braceSubexpIndex,
 	}
 	for name, index := range nameMap {
 		if names[index] != name {
@@ -288,6 +289,44 @@ message Book {} /* message Wrong {} */
 				Services:    []string{"Library"},
 				Messages:    []string{"GetBookRequest", "Nested", "Book"},
 				Enums:       []string{"Kind"},
+			},
+		}, {
+			desc: "string escapes",
+			name: "escapes.proto",
+			proto: `import "it\'s_\X41\x42\103.proto";
+/* https://example.org */ option java_outer_classname = "\X41";
+option go_package = '\"\'\\\a\b\f\n\r\t\v"';
+`,
+			want: FileInfo{
+				Imports: []string{"it's_ABC.proto"},
+				Options: []Option{
+					{Key: "java_outer_classname", Value: "A"},
+					{Key: "go_package", Value: "\"'\\\a\b\f\n\r\t\v\""},
+				},
+			},
+		}, {
+			desc: "service is not at file scope",
+			name: "nested_service.proto",
+			proto: `enum Kind { service = 0; }
+message Route { string url = 1; Kind kind = 2; Route fallback = 3; message Nested { enum Deep {} } }
+extend google.protobuf.FileOptions { Route route = 50000; }
+option (route) = { url: "https://example.org}" kind: service fallback { /* } */ } };
+`,
+			want: FileInfo{
+				Messages: []string{"Route", "Nested"},
+				Enums:    []string{"Kind", "Deep"},
+			},
+		}, {
+			desc: "service after blocks",
+			name: "service_after_blocks.proto",
+			proto: `message Request { oneof kind { string name = 1; } }
+service First { rpc Get(Request) returns (Request) { option deprecated = true; } }
+service Second {}
+`,
+			want: FileInfo{
+				HasServices: true,
+				Services:    []string{"First", "Second"},
+				Messages:    []string{"Request"},
 			},
 		},
 	} {

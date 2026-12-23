@@ -16,7 +16,6 @@ limitations under the License.
 package proto
 
 import (
-	"bytes"
 	"log"
 	"os"
 	"path/filepath"
@@ -61,6 +60,7 @@ func ProtoFileInfo(dir, name string) FileInfo {
 		return info
 	}
 
+	depth := 0 // number of open braces
 	for _, match := range protoRe.FindAllSubmatch(content, -1) {
 		switch {
 		case match[importSubexpIndex] != nil:
@@ -79,6 +79,12 @@ func ProtoFileInfo(dir, name string) FileInfo {
 			info.Options = append(info.Options, Option{key, value})
 
 		case match[serviceSubexpIndex] != nil:
+			depth++
+			if depth > 1 {
+				// Services are only declared at file scope. This is a part of
+				// something else, like an option value.
+				continue
+			}
 			info.HasServices = true
 
 			// match is of the format "service ServiceName {".
@@ -89,6 +95,7 @@ func ProtoFileInfo(dir, name string) FileInfo {
 			}
 
 		case match[messageSubexpIndex] != nil:
+			depth++
 			// match is of the format "message MessageName {".
 			// extract just the message name
 			fullMatch := string(match[messageSubexpIndex])
@@ -99,6 +106,7 @@ func ProtoFileInfo(dir, name string) FileInfo {
 
 
 		case match[enumSubexpIndex] != nil:
+			depth++
 			// match is of the format "enum EnumName {".
 			// extract just the enum name
 			fullMatch := string(match[enumSubexpIndex])
@@ -106,6 +114,13 @@ func ProtoFileInfo(dir, name string) FileInfo {
 				info.Enums = append(info.Enums, enumName)
 			}
 
+
+		case match[braceSubexpIndex] != nil:
+			if match[braceSubexpIndex][0] == '{' {
+				depth++
+			} else if depth > 0 {
+				depth--
+			}
 
 		default:
 			// Comment or other string literal matched. Nothing to extract.
@@ -124,11 +139,12 @@ const (
 	serviceSubexpIndex = 5
 	messageSubexpIndex = 6
 	enumSubexpIndex = 7
+	braceSubexpIndex   = 8
 )
 
 // Based on https://developers.google.com/protocol-buffers/docs/reference/proto3-spec
 func buildProtoRegexp() *regexp.Regexp {
-	hexEscape := `\\[xX][0-9a-fA-f]{2}`
+	hexEscape := `\\[xX][0-9a-fA-F]{2}`
 	octEscape := `\\[0-7]{3}`
 	charEscape := `\\[abfnrtv'"\\]`
 	charValue := strings.Join([]string{hexEscape, octEscape, charEscape, "[^\x00\\'\\\"\\\\]"}, "|")
@@ -146,33 +162,50 @@ func buildProtoRegexp() *regexp.Regexp {
 	// Match the remaining string literals too, so that "/*" or "//" inside of
 	// them, as in the HTTP path "/v1/{name=shelves/*}", doesn't start a comment.
 	otherStrLit := `'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"`
-	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, lineComment, blockComment, otherStrLit}, "|")
+	brace := `(?P<brace>[{}])`
+	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, lineComment, blockComment, otherStrLit, brace}, "|")
 	return regexp.MustCompile(protoReSrc)
 }
 
+// unquoteProtoString decodes a string literal matched by strLit in
+// buildProtoRegexp. All escapes in q are known to be valid and complete.
 func unquoteProtoString(q []byte) string {
-	// Adjust quotes so that Unquote is happy. We need a double quoted string
-	// without unescaped double quote characters inside.
-	noQuotes := bytes.Split(q[1:len(q)-1], []byte{'"'})
-	if len(noQuotes) != 1 {
-		for i := 0; i < len(noQuotes)-1; i++ {
-			if len(noQuotes[i]) == 0 || noQuotes[i][len(noQuotes[i])-1] != '\\' {
-				noQuotes[i] = append(noQuotes[i], '\\')
-			}
+	q = q[1 : len(q)-1]
+	s := make([]byte, 0, len(q))
+	for i := 0; i < len(q); i++ {
+		if q[i] != '\\' {
+			s = append(s, q[i])
+			continue
 		}
-		q = append([]byte{'"'}, bytes.Join(noQuotes, []byte{'"'})...)
-		q = append(q, '"')
+		i++
+		switch c := q[i]; c {
+		case 'a':
+			s = append(s, '\a')
+		case 'b':
+			s = append(s, '\b')
+		case 'f':
+			s = append(s, '\f')
+		case 'n':
+			s = append(s, '\n')
+		case 'r':
+			s = append(s, '\r')
+		case 't':
+			s = append(s, '\t')
+		case 'v':
+			s = append(s, '\v')
+		case 'x', 'X':
+			b, _ := strconv.ParseUint(string(q[i+1:i+3]), 16, 8)
+			s = append(s, byte(b))
+			i += 2
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			b, _ := strconv.ParseUint(string(q[i:i+3]), 8, 16)
+			s = append(s, byte(b))
+			i += 2
+		default: // quote or backslash
+			s = append(s, c)
+		}
 	}
-	if q[0] == '\'' {
-		q[0] = '"'
-		q[len(q)-1] = '"'
-	}
-
-	s, err := strconv.Unquote(string(q))
-	if err != nil {
-		log.Panicf("unquoting string literal %s from proto: %v", q, err)
-	}
-	return s
+	return string(s)
 }
 
 func extractObjectName(fullMatch string) (response string, ok bool) {
