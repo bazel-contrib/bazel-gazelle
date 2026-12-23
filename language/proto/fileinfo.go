@@ -180,7 +180,10 @@ func buildProtoRegexp() *regexp.Regexp {
 	// Match the remaining string literals too, so that "/*" or "//" inside of
 	// them, as in the HTTP path "/v1/{name=shelves/*}", doesn't start a comment.
 	otherStrLit := `'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"`
-	aggregate := `(?P<value>=(?:\s|` + lineComment + `|` + blockComment + `)*{)`
+	// The start of an option value like "= { ... }", maybe with comments before
+	// the brace. Each comment has to end where it really ends, or a brace inside
+	// of it would match.
+	aggregate := `(?P<value>=(?:\s|//[^\n]*\n|/\*(?:[^*]|\*+[^*/])*\*+/)*{)`
 	brace := `(?P<brace>[{}])`
 	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, lineComment, blockComment, otherStrLit, aggregate, brace}, "|")
 	return regexp.MustCompile(protoReSrc)

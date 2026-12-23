@@ -340,6 +340,23 @@ service Routes {}
 				Enums:       []string{"Kind"},
 			},
 		}, {
+			desc: "braces in comments before a value",
+			name: "comments_before_value.proto",
+			proto: `option (first) = // {
+  5;
+option (second) = /* { */ 5; /* { */ message First {}
+option (third) = /* a */ 5; /* **/ option (fourth) = /***/ // {
+  { kind: message Wrong {} };
+import "live.proto";
+service Second {}
+`,
+			want: FileInfo{
+				Imports:     []string{"live.proto"},
+				HasServices: true,
+				Services:    []string{"Second"},
+				Messages:    []string{"First"},
+			},
+		}, {
 			desc: "names that start with a keyword",
 			name: "keyword_prefix.proto",
 			proto: `edition = "2023";
