@@ -32,6 +32,7 @@ func TestProtoRegexpGroupNames(t *testing.T) {
 		"service": serviceSubexpIndex,
 		"message": messageSubexpIndex,
 		"enum": enumSubexpIndex,
+		"value":   valueSubexpIndex,
 		"brace":   braceSubexpIndex,
 	}
 	for name, index := range nameMap {
@@ -315,6 +316,40 @@ option (route) = { url: "https://example.org}" kind: service fallback { /* } */ 
 			want: FileInfo{
 				Messages: []string{"Route", "Nested"},
 				Enums:    []string{"Kind", "Deep"},
+			},
+		}, {
+			desc: "names in option values",
+			name: "option_values.proto",
+			proto: `enum Kind { message = 0; enum = 1; }
+message Route { string url = 1; repeated Kind kind = 2; Route Request = 3; }
+extend google.protobuf.FileOptions { Route route = 50000; }
+option (route) = { url: "https://example.org" kind: message Request { // }
+  kind: enum Request {} } };
+option (route) = /* { */ // {
+  { kind: message Request {} };
+message Reply {
+  string name = 1 [(field_route) = { kind: message Request {} }];
+  message Nested {}
+}
+service Routes {}
+`,
+			want: FileInfo{
+				HasServices: true,
+				Services:    []string{"Routes"},
+				Messages:    []string{"Route", "Reply", "Nested"},
+				Enums:       []string{"Kind"},
+			},
+		}, {
+			desc: "names that start with a keyword",
+			name: "keyword_prefix.proto",
+			proto: `edition = "2023";
+message Request {
+  /* See https://example.org */ reserved packages;
+  string name = 1 [(tags).optiongo_package = "example.com/wrong"];
+}
+`,
+			want: FileInfo{
+				Messages: []string{"Request"},
 			},
 		}, {
 			desc: "service after blocks",

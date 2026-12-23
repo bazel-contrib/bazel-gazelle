@@ -60,9 +60,27 @@ func ProtoFileInfo(dir, name string) FileInfo {
 		return info
 	}
 
-	depth := 0 // number of open braces
+	depth := 0          // number of open braces
+	aggregateDepth := 0 // the same inside of an option value like "= { ... }"
 	for _, match := range protoRe.FindAllSubmatch(content, -1) {
+		if aggregateDepth > 0 {
+			// The names in here are fields and values, so words like "message"
+			// don't declare anything. Only look for the end.
+			if text := match[0]; text[0] != '/' { // not a comment
+				switch text[len(text)-1] {
+				case '{':
+					aggregateDepth++
+				case '}':
+					aggregateDepth--
+				}
+			}
+			continue
+		}
+
 		switch {
+		case match[valueSubexpIndex] != nil:
+			aggregateDepth = 1
+
 		case match[importSubexpIndex] != nil:
 			imp := unquoteProtoString(match[importSubexpIndex])
 			info.Imports = append(info.Imports, imp)
@@ -81,8 +99,7 @@ func ProtoFileInfo(dir, name string) FileInfo {
 		case match[serviceSubexpIndex] != nil:
 			depth++
 			if depth > 1 {
-				// Services are only declared at file scope. This is a part of
-				// something else, like an option value.
+				// Services are only declared at file scope.
 				continue
 			}
 			info.HasServices = true
@@ -139,7 +156,8 @@ const (
 	serviceSubexpIndex = 5
 	messageSubexpIndex = 6
 	enumSubexpIndex = 7
-	braceSubexpIndex   = 8
+	valueSubexpIndex   = 8
+	braceSubexpIndex   = 9
 )
 
 // Based on https://developers.google.com/protocol-buffers/docs/reference/proto3-spec
@@ -152,8 +170,8 @@ func buildProtoRegexp() *regexp.Regexp {
 	ident := `[A-Za-z][A-Za-z0-9_]*`
 	fullIdent := ident + `(?:\.` + ident + `)*`
 	importStmt := `\bimport\s*(?:public|weak)?\s*(?P<import>` + strLit + `)\s*;`
-	packageStmt := `\bpackage\s*(?P<package>` + fullIdent + `)\s*;`
-	optionStmt := `\boption\s*(?P<optkey>` + fullIdent + `)\s*=\s*(?P<optval>` + strLit + `)\s*;`
+	packageStmt := `\bpackage\s+(?P<package>` + fullIdent + `)\s*;`
+	optionStmt := `\boption\s+(?P<optkey>` + fullIdent + `)\s*=\s*(?P<optval>` + strLit + `)\s*;`
 	serviceStmt := `(?P<service>service\s+` + ident + `\s*{)`
 	messageStmt := `(?P<message>message\s+` + ident + `\s*{)`
 	enumStmt := `(?P<enum>enum\s+` + ident + `\s*{)`
@@ -162,8 +180,9 @@ func buildProtoRegexp() *regexp.Regexp {
 	// Match the remaining string literals too, so that "/*" or "//" inside of
 	// them, as in the HTTP path "/v1/{name=shelves/*}", doesn't start a comment.
 	otherStrLit := `'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"`
+	aggregate := `(?P<value>=(?:\s|` + lineComment + `|` + blockComment + `)*{)`
 	brace := `(?P<brace>[{}])`
-	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, lineComment, blockComment, otherStrLit, brace}, "|")
+	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, lineComment, blockComment, otherStrLit, aggregate, brace}, "|")
 	return regexp.MustCompile(protoReSrc)
 }
 
