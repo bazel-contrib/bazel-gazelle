@@ -108,7 +108,7 @@ func ProtoFileInfo(dir, name string) FileInfo {
 
 
 		default:
-			// Comment matched. Nothing to extract.
+			// Comment or other string literal matched. Nothing to extract.
 		}
 	}
 	sort.Strings(info.Imports)
@@ -141,8 +141,12 @@ func buildProtoRegexp() *regexp.Regexp {
 	serviceStmt := `(?P<service>service\s+` + ident + `\s*{)`
 	messageStmt := `(?P<message>message\s+` + ident + `\s*{)`
 	enumStmt := `(?P<enum>enum\s+` + ident + `\s*{)`
-	comment := `//[^\n]*`
-	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, comment}, "|")
+	lineComment := `//[^\n]*`
+	blockComment := `/\*(?s:.*?)\*/`
+	// Match the remaining string literals too, so that "/*" or "//" inside of
+	// them, as in the HTTP path "/v1/{name=shelves/*}", doesn't start a comment.
+	otherStrLit := `'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"`
+	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, lineComment, blockComment, otherStrLit}, "|")
 	return regexp.MustCompile(protoReSrc)
 }
 

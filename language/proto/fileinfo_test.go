@@ -221,6 +221,74 @@ import "second.proto";`,
 			want: FileInfo{
 				Enums: []string{"EnumA", "EnumB", "EnumC", "service", "message"},
 			},
+		}, {
+			desc: "statements in line comments",
+			name: "line_comments.proto",
+			proto: `// package wrong;
+package right;
+// import "wrong.proto";
+import "right.proto"; // import "wrong.proto"; /*
+option go_package = "example.com/right";
+// */ message Wrong {}
+message Right {}
+`,
+			want: FileInfo{
+				PackageName: "right",
+				Imports:     []string{"right.proto"},
+				Options:     []Option{{Key: "go_package", Value: "example.com/right"}},
+				Messages:    []string{"Right"},
+			},
+		}, {
+			desc: "statements in block comments",
+			name: "block_comments.proto",
+			proto: `/* package wrong; */
+package right;
+/*
+import "wrong.proto";
+// */
+import "right.proto"; /**/
+/**
+ * option go_package = "example.com/wrong"; /*
+ **/
+option go_package = "example.com/right";
+/* service Wrong {} */ service RightService {}
+/* message Wrong {} */ message RightMessage {}
+/* enum Wrong {} */ enum RightEnum {}
+`,
+			want: FileInfo{
+				PackageName: "right",
+				Imports:     []string{"right.proto"},
+				Options:     []Option{{Key: "go_package", Value: "example.com/right"}},
+				HasServices: true,
+				Services:    []string{"RightService"},
+				Messages:    []string{"RightMessage"},
+				Enums:       []string{"RightEnum"},
+			},
+		}, {
+			desc: "comment markers in strings",
+			name: "strings.proto",
+			proto: `import "a/*.proto";
+service Library {
+  rpc GetBook(GetBookRequest) returns (Book) {
+    option (google.api.http) = {
+      get: "/v1/{name=shelves/*/books/*}"
+      additional_bindings { get: '/v1/"/*' }
+    };
+  }
+}
+message GetBookRequest {
+  string name = 1 [default = "\"/*"]; message Nested {}
+  string url = 2 [default = "http://example.com"]; enum Kind {}
+}
+message Book {} /* message Wrong {} */
+`,
+			want: FileInfo{
+				Imports:     []string{"a/*.proto"},
+				HasServices: true,
+				Services:    []string{"Library"},
+				Messages:    []string{"GetBookRequest", "Nested", "Book"},
+				Enums:       []string{"Kind"},
+			},
 		},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
