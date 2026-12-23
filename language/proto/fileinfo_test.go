@@ -32,6 +32,8 @@ func TestProtoRegexpGroupNames(t *testing.T) {
 		"service": serviceSubexpIndex,
 		"message": messageSubexpIndex,
 		"enum": enumSubexpIndex,
+		"value":   valueSubexpIndex,
+		"brace":   braceSubexpIndex,
 	}
 	for name, index := range nameMap {
 		if names[index] != name {
@@ -220,6 +222,202 @@ import "second.proto";`,
 			`,
 			want: FileInfo{
 				Enums: []string{"EnumA", "EnumB", "EnumC", "service", "message"},
+			},
+		}, {
+			desc: "statements in line comments",
+			name: "line_comments.proto",
+			proto: `// package wrong;
+package right;
+// import "wrong.proto";
+import "right.proto"; // import "wrong.proto"; /*
+option go_package = "example.com/right";
+// */ message Wrong {}
+message Right {}
+`,
+			want: FileInfo{
+				PackageName: "right",
+				Imports:     []string{"right.proto"},
+				Options:     []Option{{Key: "go_package", Value: "example.com/right"}},
+				Messages:    []string{"Right"},
+			},
+		}, {
+			desc: "statements in block comments",
+			name: "block_comments.proto",
+			proto: `/* package wrong; */
+package right;
+/*
+import "wrong.proto";
+// */
+import "right.proto"; /**/
+/**
+ * option go_package = "example.com/wrong"; /*
+ **/
+option go_package = "example.com/right";
+/* service Wrong {} */ service RightService {}
+/* message Wrong {} */ message RightMessage {}
+/* enum Wrong {} */ enum RightEnum {}
+`,
+			want: FileInfo{
+				PackageName: "right",
+				Imports:     []string{"right.proto"},
+				Options:     []Option{{Key: "go_package", Value: "example.com/right"}},
+				HasServices: true,
+				Services:    []string{"RightService"},
+				Messages:    []string{"RightMessage"},
+				Enums:       []string{"RightEnum"},
+			},
+		}, {
+			desc: "comment markers in strings",
+			name: "strings.proto",
+			proto: `import "a/*.proto";
+service Library {
+  rpc GetBook(GetBookRequest) returns (Book) {
+    option (google.api.http) = {
+      get: "/v1/{name=shelves/*/books/*}"
+      additional_bindings { get: '/v1/"/*' }
+    };
+  }
+}
+message GetBookRequest {
+  string name = 1 [default = "\"/*"]; message Nested {}
+  string url = 2 [default = "http://example.com"]; enum Kind {}
+}
+message Book {} /* message Wrong {} */
+`,
+			want: FileInfo{
+				Imports:     []string{"a/*.proto"},
+				HasServices: true,
+				Services:    []string{"Library"},
+				Messages:    []string{"GetBookRequest", "Nested", "Book"},
+				Enums:       []string{"Kind"},
+			},
+		}, {
+			desc: "string escapes",
+			name: "escapes.proto",
+			proto: `import "it\'s_\X41\x42\103.proto";
+/* https://example.org */ option java_outer_classname = "\X41";
+option go_package = '\"\'\\\a\b\f\n\r\t\v"';
+`,
+			want: FileInfo{
+				Imports: []string{"it's_ABC.proto"},
+				Options: []Option{
+					{Key: "java_outer_classname", Value: "A"},
+					{Key: "go_package", Value: "\"'\\\a\b\f\n\r\t\v\""},
+				},
+			},
+		}, {
+			desc: "service is not at file scope",
+			name: "nested_service.proto",
+			proto: `enum Kind { service = 0; }
+message Route { string url = 1; Kind kind = 2; Route fallback = 3; message Nested { enum Deep {} } }
+extend google.protobuf.FileOptions { Route route = 50000; }
+option (route) = { url: "https://example.org}" kind: service fallback { /* } */ } };
+`,
+			want: FileInfo{
+				Messages: []string{"Route", "Nested"},
+				Enums:    []string{"Kind", "Deep"},
+			},
+		}, {
+			desc: "names in option values",
+			name: "option_values.proto",
+			proto: `enum Kind { message = 0; enum = 1; }
+message Route { string url = 1; repeated Kind kind = 2; Route Request = 3; }
+extend google.protobuf.FileOptions { Route route = 50000; }
+option (route) = { url: "https://example.org" kind: message Request { // }
+  kind: enum Request {} } };
+option (route) = /* { */ // {
+  { kind: message Request {} };
+option (route) =` + "\v" + `{ kind: message Request {} };
+message Reply {
+  string name = 1 [(field_route) = { kind: message Request {} }];
+  message Nested {}
+}
+service Routes {}
+`,
+			want: FileInfo{
+				HasServices: true,
+				Services:    []string{"Routes"},
+				Messages:    []string{"Route", "Reply", "Nested"},
+				Enums:       []string{"Kind"},
+			},
+		}, {
+			desc: "braces in comments before a value",
+			name: "comments_before_value.proto",
+			proto: `option (first) = // {
+  5;
+option (second) = /* { */ 5; /* { */ message First {}
+option (third) = /* a */ 5; /* **/ option (fourth) = /***/ // {
+  { kind: message Wrong {} };
+import "live.proto";
+service Second {}
+`,
+			want: FileInfo{
+				Imports:     []string{"live.proto"},
+				HasServices: true,
+				Services:    []string{"Second"},
+				Messages:    []string{"First"},
+			},
+		}, {
+			desc: "strings without an end",
+			name: "unfinished_string.proto",
+			proto: `message First {
+  string name = 1 [default = "/*];
+}
+option (route) = { url: "{
+};
+service Second {}
+/* message Wrong {} */
+`,
+			want: FileInfo{
+				HasServices: true,
+				Services:    []string{"Second"},
+				Messages:    []string{"First"},
+			},
+		}, {
+			desc: "option and import without a closing quote",
+			name: "unfinished_option.proto",
+			proto: `syntax = "proto3";
+option go_package = "example.org/csv;
+option java_multiple_files = true;
+// Fields are separated by ";".
+import "first.proto;
+import "second.proto";
+`,
+			want: FileInfo{
+				Imports: []string{"second.proto"},
+			},
+		}, {
+			desc: "comment without an end",
+			name: "unfinished_comment.proto",
+			proto: `message First {}
+/* message Wrong {} "/*"
+`,
+			want: FileInfo{
+				Messages: []string{"First"},
+			},
+		}, {
+			desc: "names that start with a keyword",
+			name: "keyword_prefix.proto",
+			proto: `edition = "2023";
+message Request {
+  /* See https://example.org */ reserved packages;
+  string name = 1 [(tags).optiongo_package = "example.com/wrong"];
+}
+`,
+			want: FileInfo{
+				Messages: []string{"Request"},
+			},
+		}, {
+			desc: "service after blocks",
+			name: "service_after_blocks.proto",
+			proto: `message Request { oneof kind { string name = 1; } }
+service First { rpc Get(Request) returns (Request) { option deprecated = true; } }
+service Second {}
+`,
+			want: FileInfo{
+				HasServices: true,
+				Services:    []string{"First", "Second"},
+				Messages:    []string{"Request"},
 			},
 		},
 	} {
