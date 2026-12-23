@@ -327,6 +327,7 @@ option (route) = { url: "https://example.org" kind: message Request { // }
   kind: enum Request {} } };
 option (route) = /* { */ // {
   { kind: message Request {} };
+option (route) =` + "\v" + `{ kind: message Request {} };
 message Reply {
   string name = 1 [(field_route) = { kind: message Request {} }];
   message Nested {}

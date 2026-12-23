@@ -182,8 +182,8 @@ func buildProtoRegexp() *regexp.Regexp {
 	otherStrLit := `'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"`
 	// The start of an option value like "= { ... }", maybe with comments before
 	// the brace. Each comment has to end where it really ends, or a brace inside
-	// of it would match.
-	aggregate := `(?P<value>=(?:\s|//[^\n]*\n|/\*(?:[^*]|\*+[^*/])*\*+/)*{)`
+	// of it would match. Unlike \s, [[:space:]] includes the vertical tab.
+	aggregate := `(?P<value>=(?:[[:space:]]|//[^\n]*\n|/\*(?:[^*]|\*+[^*/])*\*+/)*{)`
 	brace := `(?P<brace>[{}])`
 	protoReSrc := strings.Join([]string{importStmt, packageStmt, optionStmt, serviceStmt, messageStmt, enumStmt, lineComment, blockComment, otherStrLit, aggregate, brace}, "|")
 	return regexp.MustCompile(protoReSrc)
