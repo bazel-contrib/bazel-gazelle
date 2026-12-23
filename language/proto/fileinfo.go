@@ -62,11 +62,11 @@ func ProtoFileInfo(dir, name string) FileInfo {
 
 	depth := 0          // number of open braces
 	aggregateDepth := 0 // the same inside of an option value like "= { ... }"
-	for _, match := range protoRe.FindAllSubmatch(content, -1) {
+	for match, rest := nextProtoMatch(content); match != nil; match, rest = nextProtoMatch(rest) {
 		if aggregateDepth > 0 {
 			// The names in here are fields and values, so words like "message"
 			// don't declare anything. Only look for the end.
-			if text := match[0]; text[0] != '/' { // not a comment
+			if text := match[0]; !strings.ContainsRune(`/"'`, rune(text[0])) { // not a comment or string
 				switch text[len(text)-1] {
 				case '{':
 					aggregateDepth++
@@ -148,6 +148,23 @@ func ProtoFileInfo(dir, name string) FileInfo {
 	return info
 }
 
+// nextProtoMatch returns the first match of protoRe in content with its
+// submatches, and the content after it. The match is nil if there is none.
+// A generated file can have a lot of matches, so they aren't collected.
+func nextProtoMatch(content []byte) (match [][]byte, rest []byte) {
+	loc := protoRe.FindSubmatchIndex(content)
+	if loc == nil {
+		return nil, nil
+	}
+	match = make([][]byte, len(loc)/2)
+	for i := range match {
+		if start, end := loc[2*i], loc[2*i+1]; start >= 0 {
+			match[i] = content[start:end]
+		}
+	}
+	return match, content[loc[1]:]
+}
+
 const (
 	importSubexpIndex  = 1
 	packageSubexpIndex = 2
@@ -176,10 +193,13 @@ func buildProtoRegexp() *regexp.Regexp {
 	messageStmt := `(?P<message>message\s+` + ident + `\s*{)`
 	enumStmt := `(?P<enum>enum\s+` + ident + `\s*{)`
 	lineComment := `//[^\n]*`
-	blockComment := `/\*(?s:.*?)\*/`
+	// A comment without an end goes up to the end of the file, and a string
+	// literal without an end up to the end of the line. Without a match for them,
+	// each "/*" or quote inside of them would be tried again.
+	blockComment := `/\*(?s:.*?)(?:\*/|\z)`
 	// Match the remaining string literals too, so that "/*" or "//" inside of
 	// them, as in the HTTP path "/v1/{name=shelves/*}", doesn't start a comment.
-	otherStrLit := `'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"`
+	otherStrLit := `'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?`
 	// The start of an option value like "= { ... }", maybe with comments before
 	// the brace. Each comment has to end where it really ends, or a brace inside
 	// of it would match. Unlike \s, [[:space:]] includes the vertical tab.

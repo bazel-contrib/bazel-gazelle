@@ -358,6 +358,31 @@ service Second {}
 				Messages:    []string{"First"},
 			},
 		}, {
+			desc: "strings without an end",
+			name: "unfinished_string.proto",
+			proto: `message First {
+  string name = 1 [default = "/*];
+}
+option (route) = { url: "{
+};
+service Second {}
+/* message Wrong {} */
+`,
+			want: FileInfo{
+				HasServices: true,
+				Services:    []string{"Second"},
+				Messages:    []string{"First"},
+			},
+		}, {
+			desc: "comment without an end",
+			name: "unfinished_comment.proto",
+			proto: `message First {}
+/* message Wrong {} "/*"
+`,
+			want: FileInfo{
+				Messages: []string{"First"},
+			},
+		}, {
 			desc: "names that start with a keyword",
 			name: "keyword_prefix.proto",
 			proto: `edition = "2023";
