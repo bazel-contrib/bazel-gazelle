@@ -182,7 +182,7 @@ func buildProtoRegexp() *regexp.Regexp {
 	hexEscape := `\\[xX][0-9a-fA-F]{2}`
 	octEscape := `\\[0-7]{3}`
 	charEscape := `\\[abfnrtv'"\\]`
-	charValue := strings.Join([]string{hexEscape, octEscape, charEscape, "[^\x00\\'\\\"\\\\]"}, "|")
+	charValue := strings.Join([]string{hexEscape, octEscape, charEscape, "[^\x00\n\\'\\\"\\\\]"}, "|")
 	strLit := `'(?:` + charValue + `|")*'|"(?:` + charValue + `|')*"`
 	ident := `[A-Za-z][A-Za-z0-9_]*`
 	fullIdent := ident + `(?:\.` + ident + `)*`

@@ -374,6 +374,19 @@ service Second {}
 				Messages:    []string{"First"},
 			},
 		}, {
+			desc: "option and import without a closing quote",
+			name: "unfinished_option.proto",
+			proto: `syntax = "proto3";
+option go_package = "example.org/csv;
+option java_multiple_files = true;
+// Fields are separated by ";".
+import "first.proto;
+import "second.proto";
+`,
+			want: FileInfo{
+				Imports: []string{"second.proto"},
+			},
+		}, {
 			desc: "comment without an end",
 			name: "unfinished_comment.proto",
 			proto: `message First {}
