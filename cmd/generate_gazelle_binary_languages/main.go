@@ -21,9 +21,8 @@ limitations under the License.
 //
 // -o must be set to the output file path.
 //
-// Positional arguments are compiled Go export data files or archives
-// containing export data. A package may have either a v1 or v2
-// signature:
+// -importpath must be set for each extension, followed by -src for each of
+// its source files. A package may have either a v1 or v2 signature:
 //
 //	// v1
 //	import "github.com/bazelbuild/bazel-gazelle/language"
@@ -34,6 +33,10 @@ limitations under the License.
 //	func NewV2() language.Language
 //
 // When both functions are provided, v2 is preferred.
+//
+// Source files excluded by build constraints are ignored. The constraints are
+// evaluated using -tags and the GOOS, GOARCH, and CGO_ENABLED environment
+// variables.
 package main
 
 import (
@@ -41,13 +44,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"text/template"
-
-	"golang.org/x/tools/go/gcexportdata"
 )
 
 const (
@@ -55,6 +61,11 @@ const (
 	v2LanguagePkg = "github.com/bazel-contrib/bazel-gazelle/v2/language"
 	v2CompatPkg   = "github.com/bazel-contrib/bazel-gazelle/v2/compat"
 )
+
+type extensionSources struct {
+	importPath string
+	srcs       []string
+}
 
 type extension struct {
 	ImportPath string
@@ -80,32 +91,50 @@ func main() {
 
 func run(args []string) error {
 	flags := flag.NewFlagSet("generate_gazelle_binary_languages", flag.ContinueOnError)
-	var outPath string
+	var outPath, tags string
+	var extSources []extensionSources
 	flags.StringVar(&outPath, "o", "", "output .go file name")
+	flags.StringVar(&tags, "tags", "", "comma-separated list of build tags")
+	flags.Func("importpath", "import path of an extension (may be repeated)", func(importPath string) error {
+		extSources = append(extSources, extensionSources{importPath: importPath})
+		return nil
+	})
+	flags.Func("src", "source file of the extension set with the last -importpath (may be repeated)", func(src string) error {
+		if len(extSources) == 0 {
+			return errors.New("-importpath must be set first")
+		}
+		ext := &extSources[len(extSources)-1]
+		ext.srcs = append(ext.srcs, src)
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if outPath == "" {
 		return fmt.Errorf("-o must be set")
 	}
-	extPaths := flags.Args()
-	if len(extPaths) == 0 {
-		return fmt.Errorf("arguments expected: a list of compiled Go export data files or archives")
+	if len(extSources) == 0 {
+		return fmt.Errorf("-importpath must be set")
+	}
+
+	buildCtx := build.Default
+	if tags != "" {
+		buildCtx.BuildTags = strings.Split(tags, ",")
 	}
 
 	pkgNameCounts := map[string]int{
 		"language": 1,
 		"compat":   1,
 	}
-	extensions := make([]extension, 0, len(extPaths))
+	extensions := make([]extension, 0, len(extSources))
 	var errs []error
-	for _, extPath := range extPaths {
-		pkg, err := parseExportData(extPath)
+	for _, es := range extSources {
+		pkg, err := loadPackage(buildCtx, es)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		ext, err := makeExtensionFromExportData(pkg, pkgNameCounts)
+		ext, err := makeExtension(pkg, pkgNameCounts)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -120,26 +149,60 @@ func run(args []string) error {
 	return os.WriteFile(outPath, content, 0o666)
 }
 
-func parseExportData(path string) (*types.Package, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("parsing export data: %w", err)
+// loadPackage type-checks the package-level declarations in an extension's
+// source files. It ignores function bodies, and it doesn't know any imported
+// type other than language.Language. That's enough to find the constructor.
+//
+// We can't get this information from the compiled package. Since Go 1.28, only
+// the compiler can read the export data that it writes.
+func loadPackage(buildCtx build.Context, ext extensionSources) (*types.Package, error) {
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, src := range ext.srcs {
+		if filepath.Ext(src) != ".go" {
+			continue
+		}
+		dir, base := filepath.Split(src)
+		if match, err := buildCtx.MatchFile(dir, base); err != nil {
+			return nil, err
+		} else if !match {
+			continue
+		}
+		file, err := parser.ParseFile(fset, src, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
 	}
-	defer f.Close()
 
-	r, err := gcexportdata.NewReader(f)
-	if err != nil {
-		return nil, fmt.Errorf("parsing export data: %s: %w", path, err)
+	conf := types.Config{
+		IgnoreFuncBodies: true,
+		Importer:         languageImporter{},
+		// Continue after errors. There's one for each import that
+		// languageImporter doesn't know. The compiler reports actual errors.
+		Error: func(error) {},
 	}
-
-	pkg, err := gcexportdata.Read(r, token.NewFileSet(), make(map[string]*types.Package), "")
-	if err != nil {
-		return nil, fmt.Errorf("parsing export data: %s: %w", path, err)
-	}
+	pkg, _ := conf.Check(ext.importPath, fset, files, nil)
 	return pkg, nil
 }
 
-func makeExtensionFromExportData(pkg *types.Package, pkgNameCounts map[string]int) (extension, error) {
+// languageImporter imports packages that only contain the v1 or v2 Language
+// type, without its methods.
+type languageImporter struct{}
+
+func (languageImporter) Import(path string) (*types.Package, error) {
+	if path != v1LanguagePkg && path != v2LanguagePkg {
+		return nil, fmt.Errorf("package %s is not available", path)
+	}
+	pkg := types.NewPackage(path, "language")
+	typeName := types.NewTypeName(token.NoPos, pkg, "Language", nil)
+	types.NewNamed(typeName, types.NewInterfaceType(nil, nil), nil)
+	pkg.Scope().Insert(typeName)
+	pkg.MarkComplete()
+	return pkg, nil
+}
+
+func makeExtension(pkg *types.Package, pkgNameCounts map[string]int) (extension, error) {
 	pkgPath := pkg.Path()
 	ext := extension{
 		ImportPath: pkgPath,

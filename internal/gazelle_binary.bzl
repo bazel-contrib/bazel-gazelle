@@ -25,15 +25,29 @@ load(
 
 def _gazelle_main_impl(ctx):
     langs_file = ctx.actions.declare_file(ctx.label.name + ".go")
-    export_files = [d[GoArchive].data.export_file for d in ctx.attr.languages]
+
+    # All languages are built for the same platform. The generator needs to know
+    # it to apply build constraints like the compiler does.
+    mode = ctx.attr.languages[0][GoArchive].source.mode
+    srcs = []
     args = ctx.actions.args()
     args.add("-o", langs_file)
-    args.add_all(export_files)
+    args.add_joined("-tags", mode.tags, join_with = ",")
+    for lang in ctx.attr.languages:
+        data = lang[GoArchive].data
+        args.add("-importpath", data.importpath)
+        args.add_all(data.srcs, before_each = "-src")
+        srcs.extend(data.srcs)
     ctx.actions.run(
         outputs = [langs_file],
-        inputs = export_files,
+        inputs = srcs,
         executable = ctx.executable._generator,
         arguments = [args],
+        env = {
+            "CGO_ENABLED": "0" if mode.pure else "1",
+            "GOARCH": mode.goarch,
+            "GOOS": mode.goos,
+        },
         mnemonic = "GazelleMain",
     )
     return DefaultInfo(files = depset([langs_file]))

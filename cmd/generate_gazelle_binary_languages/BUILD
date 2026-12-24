@@ -5,7 +5,6 @@ go_library(
     srcs = ["main.go"],
     importpath = "github.com/bazelbuild/bazel-gazelle/cmd/generate_gazelle_binary_languages",
     visibility = ["//visibility:private"],
-    deps = ["@org_golang_x_tools//go/gcexportdata"],
 )
 
 go_binary(
