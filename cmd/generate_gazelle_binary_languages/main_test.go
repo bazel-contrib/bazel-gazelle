@@ -16,6 +16,7 @@ limitations under the License.
 package main
 
 import (
+	"go/build"
 	"maps"
 	"os"
 	"path/filepath"
@@ -115,6 +116,8 @@ func TestRun(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
+		// noCgo disables cgo.
+		noCgo bool
 		// want is the expected call to the constructor.
 		want string
 		// wantErr is part of the expected error message.
@@ -189,6 +192,24 @@ func main() {}
 			want: "compat.LanguageV2(foo.NewLanguage()),",
 		},
 		{
+			name: "cgo file without cgo",
+			files: map[string]string{
+				"cgo.go": `package foo
+
+import (
+	"C"
+
+	"github.com/bazel-contrib/bazel-gazelle/v2/language"
+)
+
+func NewV2() language.Language { return nil }
+`,
+				"lang.go": v1Source,
+			},
+			noCgo: true,
+			want:  "compat.LanguageV2(foo.NewLanguage()),",
+		},
+		{
 			name: "wrong Language type",
 			files: map[string]string{"lang.go": `package foo
 
@@ -221,6 +242,8 @@ func NewLanguage() language.Language { return nil }
 				args = append(args, "-src", path)
 			}
 
+			defer func(enabled bool) { build.Default.CgoEnabled = enabled }(build.Default.CgoEnabled)
+			build.Default.CgoEnabled = !tc.noCgo
 			err := run(args)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {

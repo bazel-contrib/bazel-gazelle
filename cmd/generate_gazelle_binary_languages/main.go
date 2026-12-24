@@ -34,9 +34,9 @@ limitations under the License.
 //
 // When both functions are provided, v2 is preferred.
 //
-// Source files excluded by build constraints are ignored. The constraints are
-// evaluated using -tags and the GOOS, GOARCH, and CGO_ENABLED environment
-// variables.
+// Source files excluded by build constraints are ignored, as are cgo files if
+// cgo is disabled. This is evaluated using -tags and the GOOS, GOARCH, and
+// CGO_ENABLED environment variables.
 package main
 
 import (
@@ -172,6 +172,9 @@ func loadPackage(buildCtx build.Context, ext extensionSources) (*types.Package, 
 		if err != nil {
 			return nil, err
 		}
+		if !buildCtx.CgoEnabled && importsC(file) {
+			continue
+		}
 		files = append(files, file)
 	}
 
@@ -184,6 +187,13 @@ func loadPackage(buildCtx build.Context, ext extensionSources) (*types.Package, 
 	}
 	pkg, _ := conf.Check(ext.importPath, fset, files, nil)
 	return pkg, nil
+}
+
+// importsC returns whether file uses cgo.
+func importsC(file *ast.File) bool {
+	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
+		return spec.Path.Value == `"C"`
+	})
 }
 
 // languageImporter imports packages that only contain the v1 or v2 Language
