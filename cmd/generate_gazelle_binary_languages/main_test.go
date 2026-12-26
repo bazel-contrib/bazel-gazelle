@@ -158,6 +158,16 @@ func TestConstructors(t *testing.T) {
 func NewLanguage() language.Language { return nil }`, "compat.LanguageV2(ext0.NewLanguage())"},
 		{"v2", `import "github.com/bazel-contrib/bazel-gazelle/v2/language"
 func NewV2() language.Language { return nil }`, "ext0.NewV2()"},
+		{"v2 variable with v1 fallback", `import (
+	v1 "github.com/bazelbuild/bazel-gazelle/language"
+	v2 "github.com/bazel-contrib/bazel-gazelle/v2/language"
+)
+var NewV2 func() v2.Language
+func NewLanguage() v1.Language { return nil }`, "compat.LanguageV2(ext0.NewLanguage())"},
+		{"v1 variable", `import "github.com/bazelbuild/bazel-gazelle/language"
+var NewLanguage func() language.Language`, ""},
+		{"initialized variable", `import "github.com/bazel-contrib/bazel-gazelle/v2/language"
+var NewV2 = func() language.Language { return nil }`, ""},
 		{"wrong language", `import "github.com/bazelbuild/bazel-gazelle/language"
 func NewV2() language.Language { return nil }`, ""},
 		{"wrong parameters", `import "github.com/bazel-contrib/bazel-gazelle/v2/language"
@@ -185,24 +195,39 @@ func NewV2[T language.Language]() T { panic(0) }`, ""},
 	}
 }
 
-func TestConstructorErrors(t *testing.T) {
+func TestConstructorResult(t *testing.T) {
 	dir := t.TempDir()
 	bare := "constructor.go:1:34: undefined: ext.NewV2\n"
 	qualified := filepath.Join(dir, "constructor.go") + ":2:13: not enough arguments\n\twant (int)\n"
-	for _, output := range []string{bare, qualified, bare + qualified} {
-		if !constructorErrors(dir, output) {
-			t.Errorf("did not recognize constructor diagnostic %q", output)
+	address := "address.go:1:10: cannot take address of ext.NewV2\n"
+	for _, output := range []string{address, dir + string(filepath.Separator) + address} {
+		if match, ok := constructorResult(dir, output); !ok || !match {
+			t.Errorf("did not recognize declared function: %q", output)
+		}
+	}
+	for _, output := range []string{bare, qualified, bare + qualified, qualified + address, address + bare} {
+		if match, ok := constructorResult(dir, output); !ok || match {
+			t.Errorf("did not recognize signature or call error: %q", output)
 		}
 	}
 	for _, output := range []string{
 		"",
 		"\twant (int)\n",
 		qualified + "probe.go:2:8: could not import ext\n",
+		address + "probe.go:3:8: could not import language\n",
 		"constructor.go:3:1: unexpected error\n",
+		"address.go:2:1: unexpected error\n",
 	} {
-		if constructorErrors(dir, output) {
-			t.Errorf("treated compiler failure as a missing constructor: %q", output)
+		if _, ok := constructorResult(dir, output); ok {
+			t.Errorf("treated compiler failure as a constructor result: %q", output)
 		}
+	}
+}
+
+func TestPositionalArchives(t *testing.T) {
+	err := run([]string{"-o", filepath.Join(t.TempDir(), "out.go"), "extension.x"})
+	if err == nil || !strings.Contains(err.Error(), "-compiler") || !strings.Contains(err.Error(), "-manifest") {
+		t.Fatalf("expected migration instructions, got %v", err)
 	}
 }
 

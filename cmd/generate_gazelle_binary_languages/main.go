@@ -19,9 +19,12 @@ limitations under the License.
 // v2/cmd/gazelle. It uses the v2 extension type; v1 extensions use
 // a compatibility adapter.
 //
-// -compiler is the Go compiler from the target toolchain. -manifest lists
-// the configured language and extension export archives and import maps.
-// -o is the output .go file. An extension may have either signature:
+// -compiler is the Go compiler from the target toolchain. -o is the output
+// .go file. Direct callers pass -manifest in place of positional archives.
+// The JSON manifest contains v1 and v2 language packages and an extensions
+// array. Each package has importpath, importmap and file (export archive).
+//
+// An extension may declare either function:
 //
 //	// v1
 //	import "github.com/bazelbuild/bazel-gazelle/language"
@@ -90,6 +93,9 @@ func run(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	if flags.NArg() != 0 {
+		return errors.New("positional archives are no longer supported. Use -compiler and list packages in -manifest")
+	}
 	if *outPath == "" || *compiler == "" || *manifestPath == "" {
 		return errors.New("-o, -compiler and -manifest must be set")
 	}
@@ -135,6 +141,8 @@ func run(args []string) error {
 // Only the target compiler can read its export data as of Go 1.28. Check
 // the exact signature and the call separately: assignment can infer type
 // arguments for a generic function even when the generated call cannot.
+// A function-valued variable can also pass both checks, but unlike a
+// declared function it has an address and may be nil.
 func checkConstructor(compiler, dir string, ext, lang archive, name string) (bool, error) {
 	cfg := filepath.Join(dir, "importcfg")
 	if err := os.WriteFile(cfg, []byte(ext.importConfig()+lang.importConfig()), 0o600); err != nil {
@@ -146,7 +154,9 @@ import language %q
 //line constructor.go:1:1
 var _ func() language.Language = ext.%s
 var _ = ext.%s()
-`, ext.ImportPath, lang.ImportPath, name, name)
+//line address.go:1:1
+var _ = &ext.%s
+`, ext.ImportPath, lang.ImportPath, name, name, name)
 	probe := filepath.Join(dir, "probe.go")
 	if err := os.WriteFile(probe, []byte(src), 0o600); err != nil {
 		return false, err
@@ -154,34 +164,40 @@ var _ = ext.%s()
 	cmd := exec.Command(compiler, "-importcfg", cfg, "-l", "-o", filepath.Join(dir, "probe.a"), probe)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		return true, nil
+		// Taking the address succeeded, so this is a variable.
+		return false, nil
 	}
 
-	// Only diagnostics at the two marked declarations mean this constructor
-	// is unavailable. Import errors, unreadable archives and tool failures
-	// must stop generation rather than silently select a different version.
+	// A declared constructor must fail only the address check. Propagate
+	// import errors, unreadable archives and other compiler failures.
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 2 && constructorErrors(dir, string(out)) {
-		return false, nil
+	if errors.As(err, &exit) && exit.ExitCode() == 2 {
+		if match, ok := constructorResult(dir, string(out)); ok {
+			return match, nil
+		}
 	}
 	return false, fmt.Errorf("checking %s.%s: %w\n%s", ext.ImportPath, name, err, out)
 }
 
-func constructorErrors(dir, output string) bool {
+func constructorResult(dir, output string) (match, ok bool) {
 	// Go 1.26 prints the //line filename as written. Newer compilers
 	// resolve it relative to the directory containing the probe.
-	seen := false
+	var mismatch, notAddressable bool
 	for line := range strings.Lines(output) {
-		if seen && strings.HasPrefix(line, "\t") {
+		if (mismatch || notAddressable) && strings.HasPrefix(line, "\t") {
 			continue
 		}
 		line = strings.TrimPrefix(line, dir+string(filepath.Separator))
-		if !strings.HasPrefix(line, "constructor.go:1:") && !strings.HasPrefix(line, "constructor.go:2:") {
-			return false
+		switch {
+		case strings.HasPrefix(line, "constructor.go:1:"), strings.HasPrefix(line, "constructor.go:2:"):
+			mismatch = true
+		case strings.HasPrefix(line, "address.go:1:"):
+			notAddressable = true
+		default:
+			return false, false
 		}
-		seen = true
 	}
-	return seen
+	return notAddressable && !mismatch, mismatch || notAddressable
 }
 
 // Explicit aliases avoid guessing a package's declared name from its path.
