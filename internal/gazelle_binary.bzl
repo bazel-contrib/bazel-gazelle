@@ -21,34 +21,50 @@ load(
     "@io_bazel_rules_go//go:def.bzl",
     "GoArchive",
     "go_binary",
+    "go_context",
+)
+load(
+    "@io_bazel_rules_go//go/private:context.bzl",
+    "CGO_ATTRS",
+    "CGO_FRAGMENTS",
+    "CGO_TOOLCHAINS",
 )
 
+def _archive(data):
+    return struct(
+        importpath = data.importpath,
+        importmap = data.importmap,
+        file = data.export_file.path,
+    )
+
 def _gazelle_main_impl(ctx):
+    go = go_context(ctx)
+    [compiler] = [tool for tool in go.sdk.tools.to_list() if tool.basename in ("compile", "compile.exe")]
     langs_file = ctx.actions.declare_file(ctx.label.name + ".go")
 
-    # All languages are built for the same platform. The generator needs to know
-    # it to apply build constraints like the compiler does.
-    mode = ctx.attr.languages[0][GoArchive].source.mode
-    srcs = []
+    # Let the target compiler check constructors against the same packages
+    # that will be linked into the generated binary.
+    v1 = ctx.attr._v1_language[GoArchive].data
+    v2 = ctx.attr._v2_language[GoArchive].data
+    extensions = [lang[GoArchive].data for lang in ctx.attr.languages]
+    manifest = ctx.actions.declare_file(ctx.label.name + ".json")
+    ctx.actions.write(manifest, json.encode(struct(
+        v1 = _archive(v1),
+        v2 = _archive(v2),
+        extensions = [_archive(ext) for ext in extensions],
+    )))
     args = ctx.actions.args()
     args.add("-o", langs_file)
-    args.add_joined("-tags", mode.tags, join_with = ",")
-    for lang in ctx.attr.languages:
-        data = lang[GoArchive].data
-        args.add("-importpath", data.importpath)
-        args.add_all(data.srcs, before_each = "-src")
-        srcs.extend(data.srcs)
+    args.add("-compiler", compiler)
+    args.add("-manifest", manifest)
     ctx.actions.run(
         outputs = [langs_file],
-        inputs = srcs,
+        inputs = [manifest, compiler, v1.export_file, v2.export_file] + [ext.export_file for ext in extensions],
         executable = ctx.executable._generator,
         arguments = [args],
-        env = {
-            "CGO_ENABLED": "0" if mode.pure else "1",
-            "GOARCH": mode.goarch,
-            "GOOS": mode.goos,
-        },
+        env = go.env,
         mnemonic = "GazelleMain",
+        toolchain = "@io_bazel_rules_go//go:toolchain",
     )
     return DefaultInfo(files = depset([langs_file]))
 
@@ -71,7 +87,12 @@ gazelle_main = rule(
             cfg = "exec",
             executable = True,
         ),
-    },
+        "_go_context_data": attr.label(default = "@io_bazel_rules_go//:go_context_data"),
+        "_v1_language": attr.label(default = Label("//language"), providers = [GoArchive]),
+        "_v2_language": attr.label(default = Label("//v2/language"), providers = [GoArchive]),
+    } | CGO_ATTRS,
+    fragments = CGO_FRAGMENTS,
+    toolchains = ["@io_bazel_rules_go//go:toolchain"] + CGO_TOOLCHAINS,
 )
 
 def gazelle_binary(name, languages, version = 0, **kwargs):

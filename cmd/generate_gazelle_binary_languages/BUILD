@@ -16,7 +16,13 @@ go_binary(
 go_test(
     name = "generate_gazelle_binary_languages_test",
     srcs = ["main_test.go"],
+    data = [
+        "@go_sdk//:ROOT",
+        "@go_sdk//:tools",
+    ],
     embed = [":generate_gazelle_binary_languages_lib"],
+    x_defs = {"goRootFile": "$(rlocationpath @go_sdk//:ROOT)"},
+    deps = ["@io_bazel_rules_go//go/runfiles"],
 )
 
 filegroup(
