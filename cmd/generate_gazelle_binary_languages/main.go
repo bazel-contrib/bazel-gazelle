@@ -19,11 +19,12 @@ limitations under the License.
 // v2/cmd/gazelle. It uses the v2 extension type; v1 extensions use
 // a compatibility adapter.
 //
-// -o must be set to the output file path.
+// -compiler is the Go compiler from the target toolchain. -o is the output
+// .go file. Direct callers pass -manifest in place of positional archives.
+// The JSON manifest contains v1 and v2 language packages and an extensions
+// array. Each package has importpath, importmap and file (export archive).
 //
-// Positional arguments are compiled Go export data files or archives
-// containing export data. A package may have either a v1 or v2
-// signature:
+// An extension may declare either function:
 //
 //	// v1
 //	import "github.com/bazelbuild/bazel-gazelle/language"
@@ -38,29 +39,35 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"go/token"
-	"go/types"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"text/template"
-
-	"golang.org/x/tools/go/gcexportdata"
 )
 
-const (
-	v1LanguagePkg = "github.com/bazelbuild/bazel-gazelle/language"
-	v2LanguagePkg = "github.com/bazel-contrib/bazel-gazelle/v2/language"
-	v2CompatPkg   = "github.com/bazel-contrib/bazel-gazelle/v2/compat"
-)
+type archive struct {
+	ImportPath string
+	ImportMap  string
+	File       string
+}
+
+func (a archive) importConfig() string {
+	return fmt.Sprintf("importmap %s=%s\npackagefile %s=%s\n", a.ImportPath, a.ImportMap, a.ImportMap, a.File)
+}
+
+type manifest struct {
+	V1, V2     archive
+	Extensions []archive
+}
 
 type extension struct {
 	ImportPath string
-	PkgName    string
-	LocalName  string
-	FuncName   string
 	CompatWrap bool // true for v1 extensions
 }
 
@@ -80,127 +87,120 @@ func main() {
 
 func run(args []string) error {
 	flags := flag.NewFlagSet("generate_gazelle_binary_languages", flag.ContinueOnError)
-	var outPath string
-	flags.StringVar(&outPath, "o", "", "output .go file name")
+	outPath := flags.String("o", "", "output .go file name")
+	compiler := flags.String("compiler", "", "target SDK compiler")
+	manifestPath := flags.String("manifest", "", "JSON manifest of configured archives")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if outPath == "" {
-		return fmt.Errorf("-o must be set")
+	if flags.NArg() != 0 {
+		return errors.New("positional archives are no longer supported. Use -compiler and list packages in -manifest")
 	}
-	extPaths := flags.Args()
-	if len(extPaths) == 0 {
-		return fmt.Errorf("arguments expected: a list of compiled Go export data files or archives")
+	if *outPath == "" || *compiler == "" || *manifestPath == "" {
+		return errors.New("-o, -compiler and -manifest must be set")
 	}
 
-	pkgNameCounts := map[string]int{
-		"language": 1,
-		"compat":   1,
+	data, err := os.ReadFile(*manifestPath)
+	if err != nil {
+		return err
 	}
-	extensions := make([]extension, 0, len(extPaths))
-	var errs []error
-	for _, extPath := range extPaths {
-		pkg, err := parseExportData(extPath)
+	var m manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	if len(m.Extensions) == 0 {
+		return errors.New("no language extensions in manifest")
+	}
+
+	dir, err := os.MkdirTemp("", "gazelle-languages")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+
+	var extensions []extension
+	for _, ext := range m.Extensions {
+		v2, err := checkConstructor(*compiler, dir, ext, m.V2, "NewV2")
 		if err != nil {
-			errs = append(errs, err)
+			return err
+		}
+		if !v2 {
+			v1, err := checkConstructor(*compiler, dir, ext, m.V1, "NewLanguage")
+			if err != nil {
+				return err
+			}
+			if !v1 {
+				return fmt.Errorf("package %s: no NewV2() or NewLanguage() function returning language.Language", ext.ImportPath)
+			}
+		}
+		extensions = append(extensions, extension{ImportPath: ext.ImportPath, CompatWrap: !v2})
+	}
+	return os.WriteFile(*outPath, generateOutput(extensions), 0o666)
+}
+
+// Only the target compiler can read its export data as of Go 1.28. Check
+// the exact signature and the call separately: assignment can infer type
+// arguments for a generic function even when the generated call cannot.
+// A function-valued variable can also pass both checks, but unlike a
+// declared function it has an address and may be nil.
+func checkConstructor(compiler, dir string, ext, lang archive, name string) (bool, error) {
+	cfg := filepath.Join(dir, "importcfg")
+	if err := os.WriteFile(cfg, []byte(ext.importConfig()+lang.importConfig()), 0o600); err != nil {
+		return false, err
+	}
+	src := fmt.Sprintf(`package probe
+import ext %q
+import language %q
+//line constructor.go:1:1
+var _ func() language.Language = ext.%s
+var _ = ext.%s()
+//line address.go:1:1
+var _ = &ext.%s
+`, ext.ImportPath, lang.ImportPath, name, name, name)
+	probe := filepath.Join(dir, "probe.go")
+	if err := os.WriteFile(probe, []byte(src), 0o600); err != nil {
+		return false, err
+	}
+	cmd := exec.Command(compiler, "-importcfg", cfg, "-l", "-o", filepath.Join(dir, "probe.a"), probe)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		// Taking the address succeeded, so this is a variable.
+		return false, nil
+	}
+
+	// A declared constructor must fail only the address check. Propagate
+	// import errors, unreadable archives and other compiler failures.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 2 {
+		if match, ok := constructorResult(dir, string(out)); ok {
+			return match, nil
+		}
+	}
+	return false, fmt.Errorf("checking %s.%s: %w\n%s", ext.ImportPath, name, err, out)
+}
+
+func constructorResult(dir, output string) (match, ok bool) {
+	// Go 1.26 prints the //line filename as written. Newer compilers
+	// resolve it relative to the directory containing the probe.
+	var mismatch, notAddressable bool
+	for line := range strings.Lines(output) {
+		if (mismatch || notAddressable) && strings.HasPrefix(line, "\t") {
 			continue
 		}
-		ext, err := makeExtensionFromExportData(pkg, pkgNameCounts)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		extensions = append(extensions, ext)
-	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	}
-
-	content := generateOutput(extensions)
-	return os.WriteFile(outPath, content, 0o666)
-}
-
-func parseExportData(path string) (*types.Package, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("parsing export data: %w", err)
-	}
-	defer f.Close()
-
-	r, err := gcexportdata.NewReader(f)
-	if err != nil {
-		return nil, fmt.Errorf("parsing export data: %s: %w", path, err)
-	}
-
-	pkg, err := gcexportdata.Read(r, token.NewFileSet(), make(map[string]*types.Package), "")
-	if err != nil {
-		return nil, fmt.Errorf("parsing export data: %s: %w", path, err)
-	}
-	return pkg, nil
-}
-
-func makeExtensionFromExportData(pkg *types.Package, pkgNameCounts map[string]int) (extension, error) {
-	pkgPath := pkg.Path()
-	ext := extension{
-		ImportPath: pkgPath,
-		PkgName:    pkg.Name(),
-		LocalName:  uniquePackageName(pkg.Name(), pkgNameCounts),
-	}
-
-	if fn := findLanguageFunc(pkg, "NewV2", v2LanguagePkg); fn != nil {
-		ext.FuncName = "NewV2"
-		return ext, nil
-	}
-	if fn := findLanguageFunc(pkg, "NewLanguage", v1LanguagePkg); fn != nil {
-		ext.FuncName = "NewLanguage"
-		ext.CompatWrap = true
-		return ext, nil
-	}
-	return ext, fmt.Errorf("package %s: no NewV2() or NewLanguage() function returning language.Language", pkgPath)
-}
-
-func uniquePackageName(name string, pkgNameCounts map[string]int) string {
-	for {
-		pkgNameCounts[name]++
-		if pkgNameCounts[name] == 1 {
-			return name
-		}
-		uniqueName := fmt.Sprintf("%s_%d", name, pkgNameCounts[name])
-		if pkgNameCounts[uniqueName] == 0 {
-			pkgNameCounts[uniqueName] = 1
-			return uniqueName
+		line = strings.TrimPrefix(line, dir+string(filepath.Separator))
+		switch {
+		case strings.HasPrefix(line, "constructor.go:1:"), strings.HasPrefix(line, "constructor.go:2:"):
+			mismatch = true
+		case strings.HasPrefix(line, "address.go:1:"):
+			notAddressable = true
+		default:
+			return false, false
 		}
 	}
+	return notAddressable && !mismatch, mismatch || notAddressable
 }
 
-func findLanguageFunc(pkg *types.Package, name, langPkgPath string) *types.Func {
-	obj := pkg.Scope().Lookup(name)
-	if obj == nil {
-		return nil
-	}
-	fn, ok := obj.(*types.Func)
-	if !ok || !isLanguageConstructor(fn, langPkgPath) {
-		return nil
-	}
-	return fn
-}
-
-func isLanguageConstructor(fn *types.Func, langPkgPath string) bool {
-	sig, ok := fn.Type().(*types.Signature)
-	if !ok || sig.Params().Len() != 0 || sig.Results().Len() != 1 {
-		return false
-	}
-	named, ok := sig.Results().At(0).Type().(*types.Named)
-	if !ok {
-		return false
-	}
-	obj := named.Obj()
-	if obj.Pkg() == nil {
-		return false
-	}
-	return obj.Name() == "Language" && obj.Pkg().Path() == langPkgPath
-}
-
+// Explicit aliases avoid guessing a package's declared name from its path.
 const langsTemplate = `// Code generated by generate_gazelle_binary_languages; DO NOT EDIT.
 
 package main
@@ -211,15 +211,15 @@ import (
 {{- end}}
 	"github.com/bazel-contrib/bazel-gazelle/v2/language"
 
-{{- range .Extensions }}
-	{{if ne .LocalName .PkgName}}{{printf "%s %q" .LocalName .ImportPath}}{{else}}{{printf "%q" .ImportPath}}{{end}}
+{{- range $i, $ext := .Extensions }}
+	ext{{$i}} {{printf "%q" $ext.ImportPath}}
 {{- end}}
 )
 
 func init() {
 	languages = []language.Language{
-{{- range .Extensions}}
-		{{if .CompatWrap}}compat.LanguageV2({{.LocalName}}.{{.FuncName}}()){{else}}{{.LocalName}}.{{.FuncName}}(){{end}},
+{{- range $i, $ext := .Extensions}}
+		{{if $ext.CompatWrap}}compat.LanguageV2(ext{{$i}}.NewLanguage()){{else}}ext{{$i}}.NewV2(){{end}},
 {{- end}}
 	}
 }
@@ -228,12 +228,6 @@ func init() {
 type outputSpec struct {
 	NeedCompat bool
 	Extensions []extension
-}
-
-type importSpec struct {
-	PkgName    string
-	LocalName  string
-	ImportPath string
 }
 
 func generateOutput(extensions []extension) []byte {
