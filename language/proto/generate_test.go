@@ -318,14 +318,14 @@ func TestFileModeDottedNames(t *testing.T) {
 			old:   `proto_library(name = "v1_proto", srcs = [":user.v1.proto"])`,
 			want:  map[string]string{"order.v1.proto": "order_v1_proto", "user.v1.proto": "v1_proto"},
 		}, {
-			name:  "existing glob",
+			name:  "existing rule with other labels",
 			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   `proto_library(name = "v1_proto", srcs = glob(["*.proto"]))`,
+			old:   `proto_library(name = "v1_proto", srcs = ["//:order.v1.proto", "//:user.v1.proto"])`,
 			want:  map[string]string{"order.v1.proto": "v1_proto", "user.v1.proto": "v1_proto"},
 		}, {
 			name:  "new name used by another rule",
 			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   `filegroup(name = "user_v1_proto")`,
+			old:   `proto_library(name = "user_v1_proto", srcs = select({"//conditions:default": ["audit.proto"]}))`,
 			want:  map[string]string{"order.v1.proto": "order_v1_proto", "user.v1.proto": "v1_proto"},
 		},
 	} {

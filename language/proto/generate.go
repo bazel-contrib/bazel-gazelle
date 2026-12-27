@@ -205,8 +205,8 @@ func buildPackages(pc *ProtoConfig, dir, rel string, f *rule.File, protoFiles, g
 // expandDottedNames changes the rule names of files that would otherwise get the
 // same name in file mode. RuleName only uses the part of a file name after the
 // last dot, so "order.v1.proto" and "user.v1.proto" would both be "v1_proto".
-// A file keeps its name if a rule in f with that name already lists it, or if
-// the new name is taken.
+// A file keeps its name if a rule in f with that name may already contain it or
+// has a "# keep" comment, or if the new name is taken.
 func expandDottedNames(rel string, f *rule.File, packageMap map[string]*Package) {
 	existing := make(map[string]*rule.Rule)
 	if f != nil {
@@ -221,12 +221,18 @@ func expandDottedNames(rel string, f *rule.File, packageMap map[string]*Package)
 	for _, stem := range slices.Sorted(maps.Keys(packageMap)) {
 		pkg := packageMap[stem]
 		oldName := RuleName(stem, pkg.Name, rel)
-		if names[oldName] < 2 || mayListFile(existing[oldName], stem+".proto") {
+		if names[oldName] < 2 {
 			continue
+		}
+		if r := existing[oldName]; r != nil {
+			files := srcFiles(r, packageMap)
+			if r.ShouldKeep() || files == nil || slices.Contains(files, stem+".proto") {
+				continue
+			}
 		}
 		newStem := strings.ReplaceAll(stem, ".", "_")
 		newName := RuleName(newStem, pkg.Name, rel)
-		if r := existing[newName]; names[newName] > 0 || r != nil && !mayListFile(r, stem+".proto") {
+		if r := existing[newName]; names[newName] > 0 || r != nil && !slices.Equal(srcFiles(r, packageMap), []string{stem + ".proto"}) {
 			continue
 		}
 		names[newName]++
@@ -234,14 +240,18 @@ func expandDottedNames(rel string, f *rule.File, packageMap map[string]*Package)
 	}
 }
 
-// mayListFile returns whether name is in the srcs of r. It also returns true if
-// srcs is not a list of strings, for example a glob.
-func mayListFile(r *rule.Rule, name string) bool {
-	if r == nil || r.Attr("srcs") == nil {
-		return false
+// srcFiles returns the srcs of r without leading colons. It returns nil if they
+// aren't all files in packageMap, so it's unknown which files r contains.
+func srcFiles(r *rule.Rule, packageMap map[string]*Package) []string {
+	var files []string
+	for _, src := range r.AttrStrings("srcs") {
+		file := strings.TrimPrefix(src, ":")
+		if packageMap[strings.TrimSuffix(file, ".proto")] == nil {
+			return nil
+		}
+		files = append(files, file)
 	}
-	srcs := r.AttrStrings("srcs")
-	return srcs == nil || slices.Contains(srcs, name) || slices.Contains(srcs, ":"+name)
+	return files
 }
 
 // selectPackage chooses a package to generate rules for.
