@@ -297,6 +297,71 @@ func TestFileModeImports(t *testing.T) {
 	}
 }
 
+func TestFileModeDottedNames(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		files []string
+		old   string
+		want  map[string]string // file name to rule name
+	}{
+		{
+			name:  "unique names are kept",
+			files: []string{"user.v1.proto", "user_v1.proto", "user_v1_go.proto"},
+			want:  map[string]string{"user.v1.proto": "v1_proto", "user_v1.proto": "user_v1_proto", "user_v1_go.proto": "user_v1_go_proto"},
+		}, {
+			name:  "different dots",
+			files: []string{"user.profile_v1.proto", "user_profile.v1.proto"},
+			want:  map[string]string{"user.profile_v1.proto": "profile_v1_proto", "user_profile.v1.proto": "v1_proto"},
+		}, {
+			name:  "file added to existing rule",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old:   `proto_library(name = "v1_proto", srcs = [":user.v1.proto"])`,
+			want:  map[string]string{"order.v1.proto": "order_v1_proto", "user.v1.proto": "v1_proto"},
+		}, {
+			name:  "existing glob",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old:   `proto_library(name = "v1_proto", srcs = glob(["*.proto"]))`,
+			want:  map[string]string{"order.v1.proto": "v1_proto", "user.v1.proto": "v1_proto"},
+		}, {
+			name:  "new name used by another rule",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old:   `filegroup(name = "user_v1_proto")`,
+			want:  map[string]string{"order.v1.proto": "order_v1_proto", "user.v1.proto": "v1_proto"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range tt.files {
+				if err := os.WriteFile(filepath.Join(dir, name), nil, 0o666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f, err := rule.LoadData(filepath.Join(dir, "BUILD.bazel"), "", []byte(tt.old))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := config.New()
+			c.Exts[protoName] = &ProtoConfig{Mode: FileMode}
+			res, err := NewV2().(language.Generator).Generate(t.Context(), language.GenerateArgs{
+				Config:       c,
+				Dir:          dir,
+				File:         f,
+				RegularFiles: tt.files,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make(map[string]string)
+			for _, r := range res.Gen {
+				got[r.AttrStrings("srcs")[0]] = r.Name()
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %v; want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestConsumedGenFiles checks that generated files that have been consumed by
 // other rules should not be added to the rule
 func TestConsumedGenFiles(t *testing.T) {

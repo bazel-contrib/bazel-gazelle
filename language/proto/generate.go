@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -71,7 +72,7 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 			}
 		}
 	}
-	pkgs := buildPackages(pc, args.Dir, args.Rel, regularProtoFiles, genProtoFilesNotConsumed)
+	pkgs := buildPackages(pc, args.Dir, args.Rel, args.File, regularProtoFiles, genProtoFilesNotConsumed)
 	shouldSetVisibility := args.File == nil || !args.File.HasDefaultVisibility()
 	var res language.GenerateResult
 	for _, pkg := range pkgs {
@@ -145,7 +146,7 @@ func RuleName(names ...string) string {
 // buildPackage extracts metadata from the .proto files in a directory and
 // constructs possibly several packages, then selects a package to generate
 // a proto_library rule for.
-func buildPackages(pc *ProtoConfig, dir, rel string, protoFiles, genFiles []string) []*Package {
+func buildPackages(pc *ProtoConfig, dir, rel string, f *rule.File, protoFiles, genFiles []string) []*Package {
 	packageMap := make(map[string]*Package)
 	for _, name := range protoFiles {
 		info := ProtoFileInfo(dir, name)
@@ -166,16 +167,13 @@ func buildPackages(pc *ProtoConfig, dir, rel string, protoFiles, genFiles []stri
 			packageMap[key] = newPackage(info.PackageName)
 		}
 		packageMap[key].addFile(info)
-		if pc.Mode == FileMode {
-			// RuleName() drops everything before the last dot. Replace the dots,
-			// unless that gives the name of another file.
-			packageMap[key].RuleName = key
-			if name := strings.ReplaceAll(key, ".", "_"); !slices.Contains(protoFiles, name+".proto") {
-				packageMap[key].RuleName = name
-			}
-		} else if key != info.PackageName {
+		if key != info.PackageName {
 			packageMap[key].RuleName = key
 		}
+	}
+
+	if pc.Mode == FileMode {
+		expandDottedNames(rel, f, packageMap)
 	}
 
 	switch pc.Mode {
@@ -202,6 +200,48 @@ func buildPackages(pc *ProtoConfig, dir, rel string, protoFiles, genFiles []stri
 	default:
 		return nil
 	}
+}
+
+// expandDottedNames changes the rule names of files that would otherwise get the
+// same name in file mode. RuleName only uses the part of a file name after the
+// last dot, so "order.v1.proto" and "user.v1.proto" would both be "v1_proto".
+// A file keeps its name if a rule in f with that name already lists it, or if
+// the new name is taken.
+func expandDottedNames(rel string, f *rule.File, packageMap map[string]*Package) {
+	existing := make(map[string]*rule.Rule)
+	if f != nil {
+		for _, r := range f.Rules {
+			existing[r.Name()] = r
+		}
+	}
+	names := make(map[string]int)
+	for stem, pkg := range packageMap {
+		names[RuleName(stem, pkg.Name, rel)]++
+	}
+	for _, stem := range slices.Sorted(maps.Keys(packageMap)) {
+		pkg := packageMap[stem]
+		oldName := RuleName(stem, pkg.Name, rel)
+		if names[oldName] < 2 || mayListFile(existing[oldName], stem+".proto") {
+			continue
+		}
+		newStem := strings.ReplaceAll(stem, ".", "_")
+		newName := RuleName(newStem, pkg.Name, rel)
+		if r := existing[newName]; names[newName] > 0 || r != nil && !mayListFile(r, stem+".proto") {
+			continue
+		}
+		names[newName]++
+		pkg.RuleName = newStem
+	}
+}
+
+// mayListFile returns whether name is in the srcs of r. It also returns true if
+// srcs is not a list of strings, for example a glob.
+func mayListFile(r *rule.Rule, name string) bool {
+	if r == nil || r.Attr("srcs") == nil {
+		return false
+	}
+	srcs := r.AttrStrings("srcs")
+	return srcs == nil || slices.Contains(srcs, name) || slices.Contains(srcs, ":"+name)
 }
 
 // selectPackage chooses a package to generate rules for.
