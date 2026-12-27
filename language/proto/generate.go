@@ -112,20 +112,21 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 // resolveNameCollisions renames rules generated in file mode that would still
 // have the same name after they are merged into f. RuleName only uses the part of
 // a file name after the last dot, so "order.v1.proto" and "user.v1.proto" both get
-// "v1_proto".
+// "v1_proto". If it's unclear what the merge will do, the names don't change.
 func resolveNameCollisions(c *config.Config, f *rule.File, gen []*rule.Rule) {
 	var rules []*rule.Rule
 	if f != nil {
 		rules = f.Rules
 	}
-	// Match the same kinds as the final merge, which applies map_kind first.
-	aliases := map[string]string{protoLibraryKind.Name: protoLibraryKind.Name}
-	for m, ok := c.KindMap[protoLibraryKind.Name]; ok && aliases[m.KindName] == ""; m, ok = c.KindMap[m.KindName] {
-		aliases[m.KindName] = protoLibraryKind.Name
+	// map_kind is applied later, so other rules may match then.
+	mapped := func(kind string) bool {
+		m, ok := c.KindMap[kind]
+		return ok && m.KindName != kind
 	}
-	kinds := maps.Clone(aliases)
-	for alias, kind := range c.AliasMap {
-		aliases[alias] = kinds[kind]
+	if mapped(protoLibraryKind.Name) || slices.ContainsFunc(rules, func(r *rule.Rule) bool {
+		return mapped(r.Kind()) || mapped(c.AliasMap[r.Kind()])
+	}) {
+		return
 	}
 
 	sort.Slice(gen, func(i, j int) bool {
@@ -135,41 +136,34 @@ func resolveNameCollisions(c *config.Config, f *rule.File, gen []*rule.Rule) {
 	for _, r := range gen {
 		byName[r.Name()] = append(byName[r.Name()], r)
 	}
+nextName:
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		if len(byName[name]) < 2 {
 			continue
 		}
-		// Rules that match nothing or the existing rule with this name clash.
-		var existing *rule.Rule
-		var clashing []*rule.Rule
+		var existing, owner *rule.Rule
 		for _, r := range byName[name] {
-			old, err := merger.Match(rules, r, protoLibraryKind, aliases)
-			if err == nil && (old == nil || old.Name() == name) {
-				existing = old
-				clashing = append(clashing, r)
-			} else if err == nil && old.Name() == fullRuleName(r) && byName[old.Name()] == nil {
-				r.SetName(old.Name())
+			old, err := merger.Match(rules, r, protoLibraryKind, c.AliasMap)
+			if err != nil {
+				continue nextName
+			}
+			existing = old
+			if old != nil && containsOnly(old, r) {
+				owner = r
 			}
 		}
-		if len(clashing) < 2 {
+		if existing != nil && owner == nil {
 			continue
 		}
-		var srcs []string
-		if existing != nil {
-			srcs = protoSrcs(existing)
-			if srcs == nil || existing.ShouldKeep() || rule.ShouldKeep(&bzl.CommentBlock{Comments: *existing.AttrComments("srcs")}) {
-				continue
-			}
-		}
-		for _, r := range clashing {
-			file := r.AttrStrings("srcs")
-			newName := fullRuleName(r)
-			if slices.Contains(srcs, file[0]) || byName[newName] != nil {
+		for _, r := range byName[name] {
+			stem := strings.TrimSuffix(r.AttrStrings("srcs")[0], ".proto")
+			newName := RuleName(strings.ReplaceAll(stem, ".", "_"))
+			if r == owner || byName[newName] != nil {
 				continue
 			}
 			r.SetName(newName)
-			old, err := merger.Match(rules, r, protoLibraryKind, aliases)
-			if err != nil || old != nil && old.Name() == newName && !slices.Equal(protoSrcs(old), file) {
+			old, err := merger.Match(rules, r, protoLibraryKind, c.AliasMap)
+			if err != nil || old != nil && !slices.Equal(old.AttrStrings("srcs"), r.AttrStrings("srcs")) {
 				r.SetName(name)
 				continue
 			}
@@ -181,23 +175,12 @@ func resolveNameCollisions(c *config.Config, f *rule.File, gen []*rule.Rule) {
 	}
 }
 
-// fullRuleName returns a name based on the whole file name in the srcs of r.
-func fullRuleName(r *rule.Rule) string {
-	stem := strings.TrimSuffix(r.AttrStrings("srcs")[0], ".proto")
-	return RuleName(strings.ReplaceAll(stem, ".", "_"))
-}
-
-// protoSrcs returns the srcs of r, or nil if they aren't all .proto files in the
-// same directory.
-func protoSrcs(r *rule.Rule) []string {
-	srcs := bzl.Strings(r.Attr("srcs"))
-	for i, src := range srcs {
-		srcs[i] = strings.TrimPrefix(src, ":")
-		if !strings.HasSuffix(src, ".proto") || strings.ContainsAny(srcs[i], "/:") {
-			return nil
-		}
-	}
-	return srcs
+// containsOnly returns whether the only source of old, which isn't kept, is the
+// file of the generated rule r.
+func containsOnly(old, r *rule.Rule) bool {
+	srcs := bzl.Strings(old.Attr("srcs"))
+	return len(srcs) == 1 && strings.TrimPrefix(srcs[0], ":") == r.AttrStrings("srcs")[0] &&
+		!old.ShouldKeep() && !rule.ShouldKeep(&bzl.CommentBlock{Comments: *old.AttrComments("srcs")})
 }
 
 // RuleName returns a name for a proto_library derived from the given strings.

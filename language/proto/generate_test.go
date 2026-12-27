@@ -299,14 +299,12 @@ func TestFileModeImports(t *testing.T) {
 }
 
 func TestFileModeDottedNames(t *testing.T) {
-	ownNames := `proto_library(name = "orders_proto", srcs = ["order.v1.proto"])
-proto_library(name = "users_proto", srcs = ["user.v1.proto"])
-`
 	for _, tt := range []struct {
-		name  string
-		files []string
-		old   string
-		want  []string // rule names in the order of files
+		name   string
+		files  []string
+		old    string
+		mapped string   // kind replaced by map_kind
+		want   []string // rule names in the order of files
 	}{
 		{
 			name:  "new rules",
@@ -317,25 +315,21 @@ proto_library(name = "users_proto", srcs = ["user.v1.proto"])
 			files: []string{"user.v1.proto", "user_v1.proto", "user_v1_go.proto"},
 			want:  []string{"v1_proto", "user_v1_proto", "user_v1_go_proto"},
 		}, {
-			name:  "file added to mapped rule",
+			name:  "file added to wrapped rule",
 			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   `my_proto_library(name = "v1_proto", srcs = [":user.v1.proto"])`,
+			old:   `wrapper(name = "v1_proto", srcs = [":user.v1.proto"])`,
 			want:  []string{"order_v1_proto", "v1_proto"},
+		}, {
+			name:  "file in rule with other name",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old: `proto_library(name = "orders_proto", srcs = ["order.v1.proto"])
+proto_library(name = "v1_proto", srcs = ["user.v1.proto"])`,
+			want: []string{"orders_proto", "v1_proto"},
 		}, {
 			name:  "new name used by another rule",
 			files: []string{"order.v1.proto", "user.v1.proto"},
 			old:   `proto_library(name = "user_v1_proto", srcs = select({"//conditions:default": ["audit.proto"]}))`,
 			want:  []string{"order_v1_proto", "v1_proto"},
-		}, {
-			name:  "other rule with new name",
-			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   ownNames + `proto_library(name = "user_v1_proto", srcs = [":user.v1.proto"])  # keep`,
-			want:  []string{"orders_proto", "users_proto"},
-		}, {
-			name:  "files listed by two rules",
-			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   ownNames + strings.ReplaceAll(ownNames, "s_proto", "s_legacy_proto"),
-			want:  []string{"v1_proto", "v1_proto"},
 		}, {
 			name:  "other kind with old name",
 			files: []string{"order.v1.proto", "user.v1.proto"},
@@ -351,6 +345,29 @@ proto_library(name = "users_proto", srcs = ["user.v1.proto"])
 			files: []string{"order.v1.proto", "user.v1.proto"},
 			old:   "proto_library(\n    name = \"v1_proto\",\n    srcs = [\"user.v1.proto\"],  # keep\n)",
 			want:  []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "file listed by two rules",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old: `proto_library(name = "users_proto", srcs = ["user.v1.proto"])
+proto_library(name = "users_legacy_proto", srcs = ["user.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:   "mapped kind",
+			files:  []string{"order.v1.proto", "user.v1.proto"},
+			mapped: "proto_library",
+			want:   []string{"v1_proto", "v1_proto"},
+		}, {
+			name:   "existing rules with mapped kind",
+			files:  []string{"order.v1.proto", "user.v1.proto"},
+			mapped: "old_proto",
+			old:    `old_proto(name = "users_proto", srcs = ["user.v1.proto"])`,
+			want:   []string{"v1_proto", "v1_proto"},
+		}, {
+			name:   "wrapper of mapped kind",
+			files:  []string{"order.v1.proto", "user.v1.proto"},
+			mapped: "old_proto",
+			old:    `old_wrapper(name = "users_proto", srcs = ["user.v1.proto"])`,
+			want:   []string{"v1_proto", "v1_proto"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -366,7 +383,10 @@ proto_library(name = "users_proto", srcs = ["user.v1.proto"])
 			}
 			c := config.New()
 			c.Exts[protoName] = &ProtoConfig{Mode: FileMode}
-			c.KindMap = map[string]config.MappedKind{"proto_library": {KindName: "my_proto_library"}}
+			c.AliasMap = map[string]string{"wrapper": "proto_library", "old_wrapper": "old_proto"}
+			if tt.mapped != "" {
+				c.KindMap = map[string]config.MappedKind{tt.mapped: {KindName: "other_proto"}}
+			}
 			res, err := NewV2().(language.Generator).Generate(t.Context(), language.GenerateArgs{
 				Config:       c,
 				Dir:          dir,
