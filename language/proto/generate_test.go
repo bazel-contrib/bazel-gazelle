@@ -319,39 +319,94 @@ func TestFileModeDottedNames(t *testing.T) {
 			files: []string{"item.v1.proto", "order.v1.proto", "user.v1.proto"},
 			old: `proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])
 proto_library(name = "user_v1_proto", srcs = ["user.v1.proto"])`,
-			want: []string{"item_v1_proto", "order_v1_proto", "user_v1_proto"},
+			want: []string{"v1_proto", "order_v1_proto", "user_v1_proto"},
+		}, {
+			name:  "added file has a rule",
+			files: []string{"item.v1.proto", "order.v1.proto", "user.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])
+my_proto_library(name = "user_v1_proto", srcs = ["user.v1.proto"])`,
+			want: []string{"v1_proto", "order_v1_proto", "user_v1_proto"},
+		}, {
+			name:  "long name is used by another file",
+			files: []string{"item.v1.proto", "order.v1.proto", "order-v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto", "order_v1_proto"},
+		}, {
+			name:  "long name is another kind",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+filegroup(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "hand-written prefixes",
+			files: []string{"item.v1.proto", "order.v1.proto", "user.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"], import_prefix = "legacy")
+proto_library(name = "user_v1_proto", srcs = ["user.v1.proto"], strip_import_prefix = "")`,
+			want: []string{"v1_proto", "v1_proto", "v1_proto"},
+		}, {
+			name:  "short name is kept",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `# keep
+proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "short name has two files",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto", "order.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "file has both rules",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["order.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "long name is used by rule with other file",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["old.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
 		}, {
 			name:  "file in rule with other name",
 			files: []string{"order.v1.proto", "user.v1.proto"},
 			old:   `proto_library(name = "users_proto", srcs = ["user.v1.proto"])`,
 			want:  []string{"v1_proto", "users_proto"},
 		}, {
+			name:  "name from package",
+			files: []string{"metrics._.proto", "service.root.proto"},
+			want:  []string{"service_root_proto", "root_proto"},
+		}, {
+			name:  "long name is short name",
+			files: []string{"v1.proto", "order.v1.proto"},
+			want:  []string{"v1_proto", "order_v1_proto"},
+		}, {
 			name:  "short name exists",
 			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   `filegroup(name = "v1_proto", srcs = ["user.v1.proto"])`,
+			old:   `filegroup(name = "v1_proto")`,
 			want:  []string{"v1_proto", "v1_proto"},
 		}, {
 			name:  "long name exists",
 			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   `filegroup(name = "user_v1_proto", srcs = ["user.v1.proto"])`,
-			want:  []string{"v1_proto", "v1_proto"},
+			old:   `filegroup(name = "user_v1_proto")`,
+			want:  []string{"order_v1_proto", "v1_proto"},
 		}, {
 			name:  "long name is short name of another file",
 			files: []string{"order.v1.proto", "user.v1.proto", "audit.user_v1.proto"},
-			want:  []string{"v1_proto", "v1_proto", "user_v1_proto"},
+			want:  []string{"order_v1_proto", "v1_proto", "user_v1_proto"},
 		}, {
 			name:  "Go rule name exists",
 			files: []string{"order.v1.proto", "user.v1.proto"},
 			old:   `go_proto_library(name = "user_v1_go_proto")`,
-			want:  []string{"v1_proto", "v1_proto"},
+			want:  []string{"order_v1_proto", "v1_proto"},
 		}, {
 			name:  "Go rule name of another file",
 			files: []string{"order.v1.proto", "user.v1.proto", "user_v1_go.proto"},
-			want:  []string{"v1_proto", "v1_proto", "user_v1_go_proto"},
-		}, {
-			name:  "long name like a Go rule",
-			files: []string{"order.v1_go.proto", "user.v1_go.proto"},
-			want:  []string{"v1_go_proto", "v1_go_proto"},
+			want:  []string{"order_v1_proto", "v1_proto", "user_v1_go_proto"},
 		}, {
 			name:  "file listed by two rules",
 			files: []string{"order.v1.proto", "user.v1.proto"},
@@ -371,10 +426,10 @@ proto_library(name = "users_proto", srcs = ["user.v1.proto"])`,
 			want:   []string{"v1_proto", "v1_proto"},
 		}, {
 			name:   "existing rules with mapped kind",
-			files:  []string{"order.v1.proto", "user.v1.proto"},
+			files:  []string{"item.v1.proto", "order.v1.proto", "user.v1.proto"},
 			mapped: "old_proto",
 			old:    `old_proto(name = "users_proto", srcs = ["user.v1.proto"])`,
-			want:   []string{"v1_proto", "v1_proto"},
+			want:   []string{"item_v1_proto", "order_v1_proto", "v1_proto"},
 		}, {
 			name:   "wrapper of mapped kind",
 			files:  []string{"order.v1.proto", "user.v1.proto"},
@@ -386,7 +441,7 @@ proto_library(name = "users_proto", srcs = ["user.v1.proto"])`,
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			for _, name := range tt.files {
-				if err := os.WriteFile(filepath.Join(dir, name), nil, 0o666); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("package demo.service_root;"), 0o666); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -396,7 +451,7 @@ proto_library(name = "users_proto", srcs = ["user.v1.proto"])`,
 			}
 			c := config.New()
 			c.Exts[protoName] = &ProtoConfig{Mode: FileMode}
-			c.AliasMap = map[string]string{"wrapper": "proto_library", "old_wrapper": "old_proto"}
+			c.AliasMap = map[string]string{"my_proto_library": "proto_library", "old_wrapper": "old_proto"}
 			c.KindMap = map[string]config.MappedKind{"proto_library": {KindName: "proto_library"}}
 			if tt.mapped != "" {
 				c.KindMap[tt.mapped] = config.MappedKind{KindName: "other_proto"}
