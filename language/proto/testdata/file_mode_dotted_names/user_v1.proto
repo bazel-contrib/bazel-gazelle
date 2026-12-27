@@ -1,6 +1,0 @@
-syntax = "proto3";
-
-package user_v1;
-
-message User {
-}

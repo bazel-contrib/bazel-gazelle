@@ -62,6 +62,7 @@ go_library(
         "//v2/pathtools",
         "//v2/resolve",
         "//v2/rule",
+        "@com_github_bazel_contrib_buildtools_v10//build",
     ],
 )
 

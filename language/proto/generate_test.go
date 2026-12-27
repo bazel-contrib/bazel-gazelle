@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -298,35 +299,58 @@ func TestFileModeImports(t *testing.T) {
 }
 
 func TestFileModeDottedNames(t *testing.T) {
+	ownNames := `proto_library(name = "orders_proto", srcs = ["order.v1.proto"])
+proto_library(name = "users_proto", srcs = ["user.v1.proto"])
+`
 	for _, tt := range []struct {
 		name  string
 		files []string
 		old   string
-		want  map[string]string // file name to rule name
+		want  []string // rule names in the order of files
 	}{
 		{
-			name:  "unique names are kept",
+			name:  "new rules",
+			files: []string{"order.v1.proto", "user.v1.proto", "user_v1.proto"},
+			want:  []string{"order_v1_proto", "v1_proto", "user_v1_proto"},
+		}, {
+			name:  "unique names",
 			files: []string{"user.v1.proto", "user_v1.proto", "user_v1_go.proto"},
-			want:  map[string]string{"user.v1.proto": "v1_proto", "user_v1.proto": "user_v1_proto", "user_v1_go.proto": "user_v1_go_proto"},
+			want:  []string{"v1_proto", "user_v1_proto", "user_v1_go_proto"},
 		}, {
-			name:  "different dots",
-			files: []string{"user.profile_v1.proto", "user_profile.v1.proto"},
-			want:  map[string]string{"user.profile_v1.proto": "profile_v1_proto", "user_profile.v1.proto": "v1_proto"},
-		}, {
-			name:  "file added to existing rule",
+			name:  "file added to mapped rule",
 			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   `proto_library(name = "v1_proto", srcs = [":user.v1.proto"])`,
-			want:  map[string]string{"order.v1.proto": "order_v1_proto", "user.v1.proto": "v1_proto"},
-		}, {
-			name:  "existing rule with other labels",
-			files: []string{"order.v1.proto", "user.v1.proto"},
-			old:   `proto_library(name = "v1_proto", srcs = ["//:order.v1.proto", "//:user.v1.proto"])`,
-			want:  map[string]string{"order.v1.proto": "v1_proto", "user.v1.proto": "v1_proto"},
+			old:   `my_proto_library(name = "v1_proto", srcs = [":user.v1.proto"])`,
+			want:  []string{"order_v1_proto", "v1_proto"},
 		}, {
 			name:  "new name used by another rule",
 			files: []string{"order.v1.proto", "user.v1.proto"},
 			old:   `proto_library(name = "user_v1_proto", srcs = select({"//conditions:default": ["audit.proto"]}))`,
-			want:  map[string]string{"order.v1.proto": "order_v1_proto", "user.v1.proto": "v1_proto"},
+			want:  []string{"order_v1_proto", "v1_proto"},
+		}, {
+			name:  "other rule with new name",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old:   ownNames + `proto_library(name = "user_v1_proto", srcs = [":user.v1.proto"])  # keep`,
+			want:  []string{"orders_proto", "users_proto"},
+		}, {
+			name:  "files listed by two rules",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old:   ownNames + strings.ReplaceAll(ownNames, "s_proto", "s_legacy_proto"),
+			want:  []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "other kind with old name",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old:   `filegroup(name = "v1_proto", srcs = ["order.v1.proto"])`,
+			want:  []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "unknown source in old rule",
+			files: []string{"user.v1.proto", "v1.proto"},
+			old:   `proto_library(name = "v1_proto", srcs = ["v1.proto", ":v1"])`,
+			want:  []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "kept sources in old rule",
+			files: []string{"order.v1.proto", "user.v1.proto"},
+			old:   "proto_library(\n    name = \"v1_proto\",\n    srcs = [\"user.v1.proto\"],  # keep\n)",
+			want:  []string{"v1_proto", "v1_proto"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -342,6 +366,7 @@ func TestFileModeDottedNames(t *testing.T) {
 			}
 			c := config.New()
 			c.Exts[protoName] = &ProtoConfig{Mode: FileMode}
+			c.KindMap = map[string]config.MappedKind{"proto_library": {KindName: "my_proto_library"}}
 			res, err := NewV2().(language.Generator).Generate(t.Context(), language.GenerateArgs{
 				Config:       c,
 				Dir:          dir,
@@ -351,11 +376,11 @@ func TestFileModeDottedNames(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := make(map[string]string)
+			got := make([]string, len(tt.files))
 			for _, r := range res.Gen {
-				got[r.AttrStrings("srcs")[0]] = r.Name()
+				got[slices.Index(tt.files, r.AttrStrings("srcs")[0])] = r.Name()
 			}
-			if !reflect.DeepEqual(got, tt.want) {
+			if !slices.Equal(got, tt.want) {
 				t.Errorf("got %v; want %v", got, tt.want)
 			}
 		})

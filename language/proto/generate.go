@@ -26,10 +26,12 @@ import (
 	"strings"
 
 	gazelleconfig "github.com/bazelbuild/bazel-gazelle/config"
+	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/language"
 	"github.com/bazel-contrib/bazel-gazelle/v2/merger"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
@@ -72,7 +74,7 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 			}
 		}
 	}
-	pkgs := buildPackages(pc, args.Dir, args.Rel, args.File, regularProtoFiles, genProtoFilesNotConsumed)
+	pkgs := buildPackages(pc, args.Dir, args.Rel, regularProtoFiles, genProtoFilesNotConsumed)
 	shouldSetVisibility := args.File == nil || !args.File.HasDefaultVisibility()
 	var res language.GenerateResult
 	for _, pkg := range pkgs {
@@ -92,6 +94,9 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 			res.Gen = append(res.Gen, r)
 		}
 	}
+	if pc.Mode == FileMode {
+		resolveNameCollisions(c, args.File, res.Gen)
+	}
 	sort.SliceStable(res.Gen, func(i, j int) bool {
 		return res.Gen[i].Name() < res.Gen[j].Name()
 	})
@@ -102,6 +107,97 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 	res.Empty = append(res.Empty, generateEmpty(args.File, regularProtoFiles, genProtoFiles)...)
 	res.RelsToIndex = buildRelsToIndex(pc, pkgs)
 	return res, nil
+}
+
+// resolveNameCollisions renames rules generated in file mode that would still
+// have the same name after they are merged into f. RuleName only uses the part of
+// a file name after the last dot, so "order.v1.proto" and "user.v1.proto" both get
+// "v1_proto".
+func resolveNameCollisions(c *config.Config, f *rule.File, gen []*rule.Rule) {
+	var rules []*rule.Rule
+	if f != nil {
+		rules = f.Rules
+	}
+	// Match the same kinds as the final merge, which applies map_kind first.
+	aliases := map[string]string{protoLibraryKind.Name: protoLibraryKind.Name}
+	for m, ok := c.KindMap[protoLibraryKind.Name]; ok && aliases[m.KindName] == ""; m, ok = c.KindMap[m.KindName] {
+		aliases[m.KindName] = protoLibraryKind.Name
+	}
+	kinds := maps.Clone(aliases)
+	for alias, kind := range c.AliasMap {
+		aliases[alias] = kinds[kind]
+	}
+
+	sort.Slice(gen, func(i, j int) bool {
+		return gen[i].AttrStrings("srcs")[0] < gen[j].AttrStrings("srcs")[0]
+	})
+	byName := make(map[string][]*rule.Rule)
+	for _, r := range gen {
+		byName[r.Name()] = append(byName[r.Name()], r)
+	}
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if len(byName[name]) < 2 {
+			continue
+		}
+		// Rules that match nothing or the existing rule with this name clash.
+		var existing *rule.Rule
+		var clashing []*rule.Rule
+		for _, r := range byName[name] {
+			old, err := merger.Match(rules, r, protoLibraryKind, aliases)
+			if err == nil && (old == nil || old.Name() == name) {
+				existing = old
+				clashing = append(clashing, r)
+			} else if err == nil && old.Name() == fullRuleName(r) && byName[old.Name()] == nil {
+				r.SetName(old.Name())
+			}
+		}
+		if len(clashing) < 2 {
+			continue
+		}
+		var srcs []string
+		if existing != nil {
+			srcs = protoSrcs(existing)
+			if srcs == nil || existing.ShouldKeep() || rule.ShouldKeep(&bzl.CommentBlock{Comments: *existing.AttrComments("srcs")}) {
+				continue
+			}
+		}
+		for _, r := range clashing {
+			file := r.AttrStrings("srcs")
+			newName := fullRuleName(r)
+			if slices.Contains(srcs, file[0]) || byName[newName] != nil {
+				continue
+			}
+			r.SetName(newName)
+			old, err := merger.Match(rules, r, protoLibraryKind, aliases)
+			if err != nil || old != nil && old.Name() == newName && !slices.Equal(protoSrcs(old), file) {
+				r.SetName(name)
+				continue
+			}
+			byName[newName] = []*rule.Rule{r}
+			if old != nil {
+				r.SetName(old.Name())
+			}
+		}
+	}
+}
+
+// fullRuleName returns a name based on the whole file name in the srcs of r.
+func fullRuleName(r *rule.Rule) string {
+	stem := strings.TrimSuffix(r.AttrStrings("srcs")[0], ".proto")
+	return RuleName(strings.ReplaceAll(stem, ".", "_"))
+}
+
+// protoSrcs returns the srcs of r, or nil if they aren't all .proto files in the
+// same directory.
+func protoSrcs(r *rule.Rule) []string {
+	srcs := bzl.Strings(r.Attr("srcs"))
+	for i, src := range srcs {
+		srcs[i] = strings.TrimPrefix(src, ":")
+		if !strings.HasSuffix(src, ".proto") || strings.ContainsAny(srcs[i], "/:") {
+			return nil
+		}
+	}
+	return srcs
 }
 
 // RuleName returns a name for a proto_library derived from the given strings.
@@ -146,7 +242,7 @@ func RuleName(names ...string) string {
 // buildPackage extracts metadata from the .proto files in a directory and
 // constructs possibly several packages, then selects a package to generate
 // a proto_library rule for.
-func buildPackages(pc *ProtoConfig, dir, rel string, f *rule.File, protoFiles, genFiles []string) []*Package {
+func buildPackages(pc *ProtoConfig, dir, rel string, protoFiles, genFiles []string) []*Package {
 	packageMap := make(map[string]*Package)
 	for _, name := range protoFiles {
 		info := ProtoFileInfo(dir, name)
@@ -170,10 +266,6 @@ func buildPackages(pc *ProtoConfig, dir, rel string, f *rule.File, protoFiles, g
 		if key != info.PackageName {
 			packageMap[key].RuleName = key
 		}
-	}
-
-	if pc.Mode == FileMode {
-		expandDottedNames(rel, f, packageMap)
 	}
 
 	switch pc.Mode {
@@ -200,58 +292,6 @@ func buildPackages(pc *ProtoConfig, dir, rel string, f *rule.File, protoFiles, g
 	default:
 		return nil
 	}
-}
-
-// expandDottedNames changes the rule names of files that would otherwise get the
-// same name in file mode. RuleName only uses the part of a file name after the
-// last dot, so "order.v1.proto" and "user.v1.proto" would both be "v1_proto".
-// A file keeps its name if a rule in f with that name may already contain it or
-// has a "# keep" comment, or if the new name is taken.
-func expandDottedNames(rel string, f *rule.File, packageMap map[string]*Package) {
-	existing := make(map[string]*rule.Rule)
-	if f != nil {
-		for _, r := range f.Rules {
-			existing[r.Name()] = r
-		}
-	}
-	names := make(map[string]int)
-	for stem, pkg := range packageMap {
-		names[RuleName(stem, pkg.Name, rel)]++
-	}
-	for _, stem := range slices.Sorted(maps.Keys(packageMap)) {
-		pkg := packageMap[stem]
-		oldName := RuleName(stem, pkg.Name, rel)
-		if names[oldName] < 2 {
-			continue
-		}
-		if r := existing[oldName]; r != nil {
-			files := srcFiles(r, packageMap)
-			if r.ShouldKeep() || files == nil || slices.Contains(files, stem+".proto") {
-				continue
-			}
-		}
-		newStem := strings.ReplaceAll(stem, ".", "_")
-		newName := RuleName(newStem, pkg.Name, rel)
-		if r := existing[newName]; names[newName] > 0 || r != nil && !slices.Equal(srcFiles(r, packageMap), []string{stem + ".proto"}) {
-			continue
-		}
-		names[newName]++
-		pkg.RuleName = newStem
-	}
-}
-
-// srcFiles returns the srcs of r without leading colons. It returns nil if they
-// aren't all files in packageMap, so it's unknown which files r contains.
-func srcFiles(r *rule.Rule, packageMap map[string]*Package) []string {
-	var files []string
-	for _, src := range r.AttrStrings("srcs") {
-		file := strings.TrimPrefix(src, ":")
-		if packageMap[strings.TrimSuffix(file, ".proto")] == nil {
-			return nil
-		}
-		files = append(files, file)
-	}
-	return files
 }
 
 // selectPackage chooses a package to generate rules for.
