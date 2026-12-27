@@ -19,9 +19,7 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"maps"
 	"path"
-	"slices"
 	"sort"
 	"strings"
 
@@ -31,7 +29,6 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/merger"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
-	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
@@ -95,7 +92,7 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 		}
 	}
 	if pc.Mode == FileMode {
-		resolveNameCollisions(c, args.File, res.Gen)
+		useLongNames(c, args.File, res.Gen)
 	}
 	sort.SliceStable(res.Gen, func(i, j int) bool {
 		return res.Gen[i].Name() < res.Gen[j].Name()
@@ -109,11 +106,12 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 	return res, nil
 }
 
-// resolveNameCollisions renames rules generated in file mode that would still
-// have the same name after they are merged into f. RuleName only uses the part of
-// a file name after the last dot, so "order.v1.proto" and "user.v1.proto" both get
-// "v1_proto". If it's unclear what the merge will do, the names don't change.
-func resolveNameCollisions(c *config.Config, f *rule.File, gen []*rule.Rule) {
+// useLongNames renames new rules generated in file mode if several files have the
+// same short name. RuleName only uses the part of a file name after the last dot,
+// so "order.v1.proto" and "user.v1.proto" both get "v1_proto". No name in such a
+// group changes if a long name or the name of its Go rule is already used, if a
+// file is in a rule with another name, or if it's unclear what will be merged.
+func useLongNames(c *config.Config, f *rule.File, gen []*rule.Rule) {
 	var rules []*rule.Rule
 	if f != nil {
 		rules = f.Rules
@@ -123,64 +121,45 @@ func resolveNameCollisions(c *config.Config, f *rule.File, gen []*rule.Rule) {
 		m, ok := c.KindMap[kind]
 		return ok && m.KindName != kind
 	}
-	if mapped(protoLibraryKind.Name) || slices.ContainsFunc(rules, func(r *rule.Rule) bool {
-		return mapped(r.Kind()) || mapped(c.AliasMap[r.Kind()])
-	}) {
+	if mapped(protoLibraryKind.Name) {
 		return
 	}
+	exists := make(map[string]bool)
+	for _, r := range rules {
+		if mapped(r.Kind()) || mapped(c.AliasMap[r.Kind()]) {
+			return
+		}
+		exists[r.Name()] = true
+	}
 
-	sort.Slice(gen, func(i, j int) bool {
-		return gen[i].AttrStrings("srcs")[0] < gen[j].AttrStrings("srcs")[0]
-	})
-	byName := make(map[string][]*rule.Rule)
+	names := func(r *rule.Rule) (short, long string) {
+		stem := strings.TrimSuffix(r.AttrStrings("srcs")[0], ".proto")
+		return RuleName(stem), RuleName(strings.ReplaceAll(stem, ".", "_"))
+	}
+	files := make(map[string]int) // number of files with a short name
+	used := make(map[string]int)  // uses as a short or long name
 	for _, r := range gen {
-		byName[r.Name()] = append(byName[r.Name()], r)
+		short, long := names(r)
+		files[short]++
+		used[short]++
+		used[long]++
 	}
-nextName:
-	for _, name := range slices.Sorted(maps.Keys(byName)) {
-		if len(byName[name]) < 2 {
-			continue
-		}
-		var existing, owner *rule.Rule
-		for _, r := range byName[name] {
-			old, err := merger.Match(rules, r, protoLibraryKind, c.AliasMap)
-			if err != nil {
-				continue nextName
-			}
-			existing = old
-			if old != nil && containsOnly(old, r) {
-				owner = r
-			}
-		}
-		if existing != nil && owner == nil {
-			continue
-		}
-		for _, r := range byName[name] {
-			stem := strings.TrimSuffix(r.AttrStrings("srcs")[0], ".proto")
-			newName := RuleName(strings.ReplaceAll(stem, ".", "_"))
-			if r == owner || byName[newName] != nil {
-				continue
-			}
-			r.SetName(newName)
-			old, err := merger.Match(rules, r, protoLibraryKind, c.AliasMap)
-			if err != nil || old != nil && !slices.Equal(old.AttrStrings("srcs"), r.AttrStrings("srcs")) {
-				r.SetName(name)
-				continue
-			}
-			byName[newName] = []*rule.Rule{r}
-			if old != nil {
-				r.SetName(old.Name())
-			}
+	blocked := make(map[string]bool) // short names that must not change
+	for _, r := range gen {
+		short, long := names(r)
+		goName := strings.TrimSuffix(long, "_proto") + "_go_proto"
+		old, err := merger.Match(rules, r, protoLibraryKind, c.AliasMap)
+		if err != nil || used[long] > 1 || strings.HasSuffix(long, "_go_proto") ||
+			old != nil && old.Name() != long ||
+			old == nil && (exists[long] || exists[goName] || used[goName] > 0) {
+			blocked[short] = true
 		}
 	}
-}
-
-// containsOnly returns whether the only source of old, which isn't kept, is the
-// file of the generated rule r.
-func containsOnly(old, r *rule.Rule) bool {
-	srcs := bzl.Strings(old.Attr("srcs"))
-	return len(srcs) == 1 && strings.TrimPrefix(srcs[0], ":") == r.AttrStrings("srcs")[0] &&
-		!old.ShouldKeep() && !rule.ShouldKeep(&bzl.CommentBlock{Comments: *old.AttrComments("srcs")})
+	for _, r := range gen {
+		if short, long := names(r); files[short] > 1 && !blocked[short] {
+			r.SetName(long)
+		}
+	}
 }
 
 // RuleName returns a name for a proto_library derived from the given strings.
