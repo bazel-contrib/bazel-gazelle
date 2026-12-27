@@ -9,6 +9,13 @@ proto_library(
 
 proto_library(
     name = "user_v1_proto",
+    srcs = ["user_v1.proto"],
+    _gazelle_imports = [],
+    visibility = ["//visibility:public"],
+)
+
+proto_library(
+    name = "v1_proto",
     srcs = ["user.v1.proto"],
     _gazelle_imports = [],
     visibility = ["//visibility:public"],

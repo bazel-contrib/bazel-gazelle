@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -166,8 +167,12 @@ func buildPackages(pc *ProtoConfig, dir, rel string, protoFiles, genFiles []stri
 		}
 		packageMap[key].addFile(info)
 		if pc.Mode == FileMode {
-			// RuleName() drops everything before the last dot.
-			packageMap[key].RuleName = strings.ReplaceAll(key, ".", "_")
+			// RuleName() drops everything before the last dot. Replace the dots,
+			// unless that gives the name of another file.
+			packageMap[key].RuleName = key
+			if name := strings.ReplaceAll(key, ".", "_"); !slices.Contains(protoFiles, name+".proto") {
+				packageMap[key].RuleName = name
+			}
 		} else if key != info.PackageName {
 			packageMap[key].RuleName = key
 		}
