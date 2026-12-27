@@ -165,7 +165,10 @@ func buildPackages(pc *ProtoConfig, dir, rel string, protoFiles, genFiles []stri
 			packageMap[key] = newPackage(info.PackageName)
 		}
 		packageMap[key].addFile(info)
-		if key != info.PackageName {
+		if pc.Mode == FileMode {
+			// RuleName() drops everything before the last dot.
+			packageMap[key].RuleName = strings.ReplaceAll(key, ".", "_")
+		} else if key != info.PackageName {
 			packageMap[key].RuleName = key
 		}
 	}
