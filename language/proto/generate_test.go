@@ -354,6 +354,60 @@ proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
 proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
 			want: []string{"v1_proto", "v1_proto"},
 		}, {
+			name:  "srcs are kept",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(
+    name = "v1_proto",
+    srcs = ["item.v1.proto"],  # keep
+)
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "source is kept",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(
+    name = "v1_proto",
+    srcs = [
+        "item.v1.proto",  # keep
+    ],
+)
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "Go rule is kept",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])
+go_proto_library(
+    name = "orders_go_proto",
+    protos = [":order_v1_proto"],  # keep
+)`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "variable in srcs",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto", EXTRA])`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
+			name:  "Go rules of existing rules",
+			files: []string{"item.v1.proto", "order.v1.proto", "user.v1.proto", "pay.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])
+proto_library(name = "user_v1_proto", srcs = ["user.v1.proto"])
+proto_library(name = "pay_v1_proto", srcs = ["pay.v1.proto"])
+go_proto_library(name = "order_v1_go_proto", proto = ":order_v1_proto")
+go_proto_library(name = "user_v1_go_proto", protos = [":user_v1_proto"])
+go_proto_library(name = "pay_v1_go_proto", protos = [":v1_proto"])`,
+			want: []string{"v1_proto", "order_v1_proto", "user_v1_proto", "v1_proto"},
+		}, {
+			name:  "Go rule of short name has another file",
+			files: []string{"item.v1.proto", "order.v1.proto"},
+			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto"])
+proto_library(name = "order_v1_proto", srcs = ["order.v1.proto"])
+go_proto_library(name = "v1_go_proto", proto = ":order_v1_proto")`,
+			want: []string{"v1_proto", "v1_proto"},
+		}, {
 			name:  "short name has two files",
 			files: []string{"item.v1.proto", "order.v1.proto"},
 			old: `proto_library(name = "v1_proto", srcs = ["item.v1.proto", "order.v1.proto"])
