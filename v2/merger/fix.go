@@ -205,12 +205,19 @@ func fixLoad(load *rule.Load, file string, symbols map[string]bool, knownSymbols
 
 // newLoadIndex returns the index in stmts where a new load statement should
 // be inserted. after is a list of function names that the load should not
-// be inserted before.
+// be inserted before. The load is also not inserted before the docstring of
+// the file, since a string below a load is not a docstring.
 func newLoadIndex(f *rule.File, after []string) int {
-	if len(after) == 0 {
-		return 0
-	}
 	index := 0
+	for i, stmt := range f.File.Stmt {
+		if _, ok := stmt.(*bzl.CommentBlock); ok {
+			continue
+		}
+		if _, ok := stmt.(*bzl.StringExpr); ok {
+			index = i + 1
+		}
+		break
+	}
 	for _, r := range f.Rules {
 		for _, a := range after {
 			if r.Kind() == a && r.Index() >= index {
