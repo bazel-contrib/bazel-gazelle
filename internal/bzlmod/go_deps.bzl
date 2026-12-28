@@ -1031,8 +1031,9 @@ To correct this:
                 bazel_go_module_dirs[info.importpath] = path_str(copied_go_mod_path.dirname)
                 go_work_lines.append("use {}".format(_modfile_token(path_str(copied_go_mod_path.dirname))))
 
-        if len(module.tags.from_file) > 1:
-            module_ctx.fail("in {}, multiple go_deps.from_file tags were declared. Use a single go.work file if you need multiple modules.".format(module.name))
+        if len(module.tags.from_file) > 1 and any([tag.go_work for tag in module.tags.from_file]):
+            # A go.work file already lists all modules of its workspace.
+            module_ctx.fail("in {}, a go_deps.from_file tag with go_work must be the only from_file tag.".format(module.name))
             return None
         for tag in module.tags.from_file:
             if bool(tag.go_work) == bool(tag.go_mod):
@@ -2089,6 +2090,9 @@ _from_file_tag = tag_class(
     All direct and indirect dependencies of the specified module will be imported, but only direct dependencies should
     be imported into the scope of the using module via `use_repo` calls. Use `bazel mod tidy` to update these calls
     automatically.
+
+    A Bazel module may use several tags with `go_mod`, one for each go.mod file. As in a Go workspace, the highest
+    required version of a Go module is used for all of them. A tag with `go_work` must be the only one.
     """,
     attrs = {
         "go_mod": attr.label(mandatory = False),
