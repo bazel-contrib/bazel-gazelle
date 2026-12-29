@@ -3,8 +3,8 @@
 
 """
 When a Bazel module exposes multiple Go modules via go.work, do not report
-a version conflict between bazel_dep version and go.mod requirements for
-those module paths.
+a version conflict between bazel_dep version and go.mod requirements or
+go_deps.module tags for those module paths.
 """
 
 TEST = r"""
@@ -23,6 +23,12 @@ TEST = r"""
         "from_file": [
           {
             "go_mod": "@@go_work_version_skip//:go.mod"
+          }
+        ],
+        "module": [
+          {
+            "path": "example.com/go_work_dep",
+            "version": "v1.0.0"
           }
         ]
       }

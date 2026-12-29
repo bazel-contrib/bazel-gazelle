@@ -4,7 +4,8 @@
 """
 When a Bazel module exposes multiple Go modules via several from_file tags with
 go_mod, do not report a version conflict between bazel_dep version and go.mod
-requirements for those module paths, like in go_work_version_skip.
+requirements or go_deps.module tags for those module paths, like in
+go_work_version_skip.
 """
 
 TEST = r"""
@@ -23,6 +24,12 @@ TEST = r"""
         "from_file": [
           {
             "go_mod": "@@from_file_several_go_mods_version_skip//:go.mod"
+          }
+        ],
+        "module": [
+          {
+            "path": "example.com/several_go_mods_dep",
+            "version": "v1.0.0"
           }
         ]
       }

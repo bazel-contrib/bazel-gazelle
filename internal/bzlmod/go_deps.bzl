@@ -1839,7 +1839,8 @@ To replace the content of a Bazel module, use local_path_override.
                     local_path = tag.local_path,
                 ))
                 continue
-            if _bazel_dep_version_conflicts(bazel_go_modules[tag.path].bazel_dep_version, tag.version, tag.indirect):
+            if (not bazel_go_modules[tag.path].multi_module and
+                _bazel_dep_version_conflicts(bazel_go_modules[tag.path].bazel_dep_version, tag.version, tag.indirect)):
                 report_error("""\
 Version conflict found for Go module {importpath}:
     provided by Bazel module:    {bazel_dep_version}
