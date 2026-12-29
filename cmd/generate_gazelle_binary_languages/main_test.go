@@ -38,14 +38,19 @@ var goRootFile string
 
 func compilerPath(t *testing.T) string {
 	t.Helper()
+	if goRootFile == "" {
+		// A test binary built with -trimpath may have no embedded GOROOT.
+		out, err := exec.Command("go", "tool", "-n", "compile").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
 	tool := "compile"
 	if runtime.GOOS == "windows" {
 		tool += ".exe"
 	}
 	rel := path.Join("pkg/tool", runtime.GOOS+"_"+runtime.GOARCH, tool)
-	if goRootFile == "" {
-		return filepath.Join(runtime.GOROOT(), rel)
-	}
 	file, err := runfiles.Rlocation(path.Join(path.Dir(goRootFile), rel))
 	if err != nil {
 		t.Fatal(err)
@@ -195,30 +200,40 @@ func NewV2[T language.Language]() T { panic(0) }`, ""},
 	}
 }
 
-func TestConstructorResult(t *testing.T) {
-	dir := t.TempDir()
-	bare := "constructor.go:1:34: undefined: ext.NewV2\n"
-	qualified := filepath.Join(dir, "constructor.go") + ":2:13: not enough arguments\n\twant (int)\n"
-	address := "address.go:1:10: cannot take address of ext.NewV2\n"
-	for _, output := range []string{address, dir + string(filepath.Separator) + address} {
-		if match, ok := constructorResult(dir, output); !ok || !match {
-			t.Errorf("did not recognize declared function: %q", output)
-		}
+func TestConstructorWithUncleanTempDir(t *testing.T) {
+	v2 := compileArchive(t, v2Path, v2Path, "package language; type Language interface{}")
+	ext := compileArchive(t, "example.com/foo", "example.com/foo", `package foo
+import "github.com/bazel-contrib/bazel-gazelle/v2/language"
+func NewV2() language.Language { return nil }`, v2)
+
+	// MkdirTemp can preserve a dot in the temporary path that the compiler cleans.
+	dir := t.TempDir() + string(filepath.Separator) + "."
+	if ok, err := checkConstructor(compilerPath(t), dir, ext, v2, "NewV2"); err != nil || !ok {
+		t.Fatalf("checkConstructor returned (%t, %v), want (true, nil)", ok, err)
 	}
-	for _, output := range []string{bare, qualified, bare + qualified, qualified + address, address + bare} {
-		if match, ok := constructorResult(dir, output); !ok || match {
+}
+
+func TestConstructorResult(t *testing.T) {
+	signature := ":1: undefined: ext.NewV2\n"
+	call := ":2: not enough arguments\n\twant (int)\n"
+	address := ":3: cannot take address of ext.NewV2\n"
+	if match, ok := constructorResult(address); !ok || !match {
+		t.Errorf("did not recognize declared function: %q", address)
+	}
+	for _, output := range []string{signature, call, signature + call, call + address, address + signature} {
+		if match, ok := constructorResult(output); !ok || match {
 			t.Errorf("did not recognize signature or call error: %q", output)
 		}
 	}
 	for _, output := range []string{
 		"",
 		"\twant (int)\n",
-		qualified + "probe.go:2:8: could not import ext\n",
+		call + "probe.go:2:8: could not import ext\n",
 		address + "probe.go:3:8: could not import language\n",
-		"constructor.go:3:1: unexpected error\n",
-		"address.go:2:1: unexpected error\n",
+		":4: unexpected error\n",
+		":30: unexpected error\n",
 	} {
-		if _, ok := constructorResult(dir, output); ok {
+		if _, ok := constructorResult(output); ok {
 			t.Errorf("treated compiler failure as a constructor result: %q", output)
 		}
 	}

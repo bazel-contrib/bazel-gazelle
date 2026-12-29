@@ -151,10 +151,9 @@ func checkConstructor(compiler, dir string, ext, lang archive, name string) (boo
 	src := fmt.Sprintf(`package probe
 import ext %q
 import language %q
-//line constructor.go:1:1
+//line :1
 var _ func() language.Language = ext.%s
 var _ = ext.%s()
-//line address.go:1:1
 var _ = &ext.%s
 `, ext.ImportPath, lang.ImportPath, name, name, name)
 	probe := filepath.Join(dir, "probe.go")
@@ -172,26 +171,25 @@ var _ = &ext.%s
 	// import errors, unreadable archives and other compiler failures.
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 2 {
-		if match, ok := constructorResult(dir, string(out)); ok {
+		if match, ok := constructorResult(string(out)); ok {
 			return match, nil
 		}
 	}
 	return false, fmt.Errorf("checking %s.%s: %w\n%s", ext.ImportPath, name, err, out)
 }
 
-func constructorResult(dir, output string) (match, ok bool) {
-	// Go 1.26 prints the //line filename as written. Newer compilers
-	// resolve it relative to the directory containing the probe.
+// The probe's //line directive omits the filename so that diagnostic
+// positions do not depend on how the compiler resolves the temporary path.
+func constructorResult(output string) (match, ok bool) {
 	var mismatch, notAddressable bool
 	for line := range strings.Lines(output) {
 		if (mismatch || notAddressable) && strings.HasPrefix(line, "\t") {
 			continue
 		}
-		line = strings.TrimPrefix(line, dir+string(filepath.Separator))
 		switch {
-		case strings.HasPrefix(line, "constructor.go:1:"), strings.HasPrefix(line, "constructor.go:2:"):
+		case strings.HasPrefix(line, ":1:"), strings.HasPrefix(line, ":2:"):
 			mismatch = true
-		case strings.HasPrefix(line, "address.go:1:"):
+		case strings.HasPrefix(line, ":3:"):
 			notAddressable = true
 		default:
 			return false, false

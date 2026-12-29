@@ -37,9 +37,16 @@ def _archive(data):
         file = data.export_file.path,
     )
 
+def _compiler_path(tool):
+    if tool.basename in ("compile", "compile.exe"):
+        return tool.path
+    return None
+
 def _gazelle_main_impl(ctx):
     go = go_context(ctx)
-    [compiler] = [tool for tool in go.sdk.tools.to_list() if tool.basename in ("compile", "compile.exe")]
+    # A source-built SDK supplies the tool directory as a tree artifact.
+    # Keep it as an input and select the compiler when Args expands it.
+    compiler_inputs = [tool for tool in go.sdk.tools.to_list() if tool.is_directory or _compiler_path(tool)]
     langs_file = ctx.actions.declare_file(ctx.label.name + ".go")
 
     # Let the target compiler check constructors against the same packages
@@ -55,11 +62,11 @@ def _gazelle_main_impl(ctx):
     )))
     args = ctx.actions.args()
     args.add("-o", langs_file)
-    args.add("-compiler", compiler)
+    args.add_all("-compiler", compiler_inputs, map_each = _compiler_path)
     args.add("-manifest", manifest)
     ctx.actions.run(
         outputs = [langs_file],
-        inputs = [manifest, compiler, v1.export_file, v2.export_file] + [ext.export_file for ext in extensions],
+        inputs = compiler_inputs + [manifest, v1.export_file, v2.export_file] + [ext.export_file for ext in extensions],
         executable = ctx.executable._generator,
         arguments = [args],
         env = go.env,
@@ -82,6 +89,8 @@ gazelle_main = rule(
             mandatory = True,
             allow_empty = False,
         ),
+        # The generator invokes the Go compiler on the same execution platform.
+        "_use_auto_exec_groups": attr.bool(default = False),
         "_generator": attr.label(
             default = Label("//cmd/generate_gazelle_binary_languages"),
             cfg = "exec",
