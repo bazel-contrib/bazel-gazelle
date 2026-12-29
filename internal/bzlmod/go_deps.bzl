@@ -468,7 +468,7 @@ def _bazel_go_mod_info(
         bazel_dep_name,
         bazel_dep_version,
         is_root,
-        from_go_work,
+        multi_module,
         tool_importpaths):
     """
     Tracks information about a Go module provided by a Bazel module
@@ -484,8 +484,8 @@ def _bazel_go_mod_info(
             prefix, like Go modules have).
         is_root: True for the root module OR for a module loading an isolated
             instance of go_deps.
-        from_go_work: True if this go.mod was registered via
-            go_deps.from_file(go_work = ...).
+        multi_module: True if the Bazel module may provide several Go modules:
+            it has a go_deps.from_file tag with go_work or several with go_mod.
         tool_importpaths: list of package paths from 'tool' directives in
             a go.mod file in the root Bazel module or isolate. Empty for
             modules where is_root is False.
@@ -500,7 +500,7 @@ def _bazel_go_mod_info(
         bazel_dep_name = bazel_dep_name,
         bazel_dep_version = bazel_dep_version,
         is_root = is_root,
-        from_go_work = from_go_work,
+        multi_module = multi_module,
         tool_importpaths = tool_importpaths,
     )
 
@@ -941,7 +941,7 @@ def _create_workspace_from_tags(module_ctx, go_version_str, should_write_files):
             if from_root and tag.local_path:
                 module_tag_local_path_dirs[tag.path] = _resolve_local_path(module_ctx, tag.local_path)
 
-        def visit_go_mod(go_mod_label, is_dev_dependency, from_go_work = False):
+        def visit_go_mod(go_mod_label, is_dev_dependency, multi_module):
             if go_mod_label.name != "go.mod":
                 # The synthetic go.work references the file's directory, where
                 # Go only reads go.mod.
@@ -997,7 +997,7 @@ To correct this:
                 bazel_dep_name = module.name,
                 bazel_dep_version = module.version,
                 is_root = acts_as_root,
-                from_go_work = from_go_work,
+                multi_module = multi_module,
                 tool_importpaths = tool_importpaths,
             )
             bazel_go_modules[info.importpath] = info
@@ -1021,8 +1021,9 @@ To correct this:
             else:
                 # We want to ignore 'replace' and 'exclude' directives from go.mod
                 # files outside the root module. We need to parse, modify, and copy
-                # the file.
-                copied_go_mod_path = module_ctx.path(paths.join("mod", module.name, _label_to_rel(go_mod_label)))
+                # the file. The label may point to another repo, so the module
+                # name would not make the path unique.
+                copied_go_mod_path = module_ctx.path(paths.join("mod", go_mod_label.repo_name, _label_to_rel(go_mod_label)))
                 if should_write_files:
                     module_ctx.file(copied_go_mod_path, _format_go_mod_without_replace_or_exclude(go_mod))
                     if go_sum_content != None:
@@ -1041,7 +1042,7 @@ To correct this:
                 return None
             is_dev_dependency = module_ctx.is_dev_dependency(tag)
             if tag.go_mod:
-                visit_go_mod(tag.go_mod, is_dev_dependency)
+                visit_go_mod(tag.go_mod, is_dev_dependency, multi_module = len(module.tags.from_file) > 1)
             else:
                 # go.work
                 go_work_path = module_ctx.path(tag.go_work)
@@ -1063,7 +1064,7 @@ To correct this:
                         module_ctx.fail("in {}, use directive '{}' points outside the Bazel module, which is not supported.".format(tag.go_work, disk_path))
                         return None
                     go_mod_label = Label("@@{}//{}:go.mod".format(tag.go_work.repo_name, go_mod_package))
-                    visit_go_mod(go_mod_label, is_dev_dependency, from_go_work = True)
+                    visit_go_mod(go_mod_label, is_dev_dependency, multi_module = True)
 
                 if _module_acts_as_root(module_ctx, module):
                     go_work_replace = _fix_replace_paths(go_work_path, go_work.replace)
@@ -1800,11 +1801,12 @@ for example with local_path_override.
         bazel_dep = bazel_go_modules.get(path)
         if (not bazel_dep or
             bazel_dep.go_mod_label.package != "" or
-            bazel_dep.from_go_work):
+            bazel_dep.multi_module):
             # Skip check if the module is not in the root directory, for example,
             # Gazelle's v2/go.mod, or if the Bazel module exposes multiple Go
-            # modules through go.work. In those cases, there's not a good
-            # correspondence between Bazel module version and Go module version.
+            # modules through go.work or several go.mod files. In those cases,
+            # there's not a good correspondence between Bazel module version and
+            # Go module version.
             continue
         if (not bazel_dep.is_root and
             _bazel_dep_version_conflicts(bazel_dep.bazel_dep_version, require.version, require.indirect)):
@@ -2092,7 +2094,8 @@ _from_file_tag = tag_class(
     automatically.
 
     A Bazel module may use several tags with `go_mod`, one for each go.mod file. As in a Go workspace, the highest
-    required version of a Go module is used for all of them. A tag with `go_work` must be the only one.
+    required version of a Go module is used for all of them, and their `replace` directives must not conflict. A tag
+    with `go_work` must be the only one.
     """,
     attrs = {
         "go_mod": attr.label(mandatory = False),

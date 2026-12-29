@@ -45,6 +45,8 @@ Each test case has the following fields:
   - repos: list of repos that go_deps is expected to declare. Each element is a
     dict of expected attributes. It's not an error if a declared repo or
     attributes are omitted from this list.
+  - absent_repos: optional list of names of repos that go_deps must not
+    declare.
   - root_module_direct_deps: list of repo names passed to extension metadata as
     root_module_direct_deps.
   - root_module_direct_dev_deps: list of repo names passed to extension metadata
@@ -97,6 +99,7 @@ def _parse_download_entry(d):
 def _parse_want(d):
     return struct(
         repos = [_parse_want_repo(w) for w in d.get("repos", [])],
+        absent_repos = d.get("absent_repos", []),
         root_module_direct_deps = d.get("root_module_direct_deps", []),
         root_module_direct_dev_deps = d.get("root_module_direct_dev_deps", []),
         downloads = d.get("downloads"),

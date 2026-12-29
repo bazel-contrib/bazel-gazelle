@@ -54,6 +54,9 @@ TEST = r"""
       ],
       "root_module_direct_deps": [
         "org_golang_x_mod"
+      ],
+      "absent_repos": [
+        "com_example_lib"
       ]
     }
   }
