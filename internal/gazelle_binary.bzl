@@ -30,6 +30,8 @@ load(
     "CGO_TOOLCHAINS",
 )
 
+_GO_TOOLCHAIN = "@io_bazel_rules_go//go:toolchain"
+
 def _archive(data):
     return struct(
         importpath = data.importpath,
@@ -44,6 +46,13 @@ def _compiler_path(tool):
 
 def _gazelle_main_impl(ctx):
     go = go_context(ctx)
+
+    # With automatic execution groups, rules_go selects the Go SDK independently
+    # of the optional C++ toolchain. Otherwise the default group may select a
+    # different SDK. Run the generator with the SDK that built the archives.
+    go_group_sdk = ctx.exec_groups["go"].toolchains[_GO_TOOLCHAIN].sdk
+    use_go_group = go_group_sdk.root_file == go.sdk.root_file
+
     # A source-built SDK supplies the tool directory as a tree artifact.
     # Keep it as an input and select the compiler when Args expands it.
     compiler_inputs = [tool for tool in go.sdk.tools.to_list() if tool.is_directory or _compiler_path(tool)]
@@ -67,11 +76,12 @@ def _gazelle_main_impl(ctx):
     ctx.actions.run(
         outputs = [langs_file],
         inputs = compiler_inputs + [manifest, v1.export_file, v2.export_file] + [ext.export_file for ext in extensions],
-        executable = ctx.executable._generator,
+        executable = ctx.executable._go_generator if use_go_group else ctx.executable._generator,
+        exec_group = "go" if use_go_group else None,
         arguments = [args],
         env = go.env,
         mnemonic = "GazelleMain",
-        toolchain = "@io_bazel_rules_go//go:toolchain",
+        toolchain = _GO_TOOLCHAIN,
     )
     return DefaultInfo(files = depset([langs_file]))
 
@@ -89,11 +99,14 @@ gazelle_main = rule(
             mandatory = True,
             allow_empty = False,
         ),
-        # The generator invokes the Go compiler on the same execution platform.
-        "_use_auto_exec_groups": attr.bool(default = False),
         "_generator": attr.label(
             default = Label("//cmd/generate_gazelle_binary_languages"),
             cfg = "exec",
+            executable = True,
+        ),
+        "_go_generator": attr.label(
+            default = Label("//cmd/generate_gazelle_binary_languages"),
+            cfg = config.exec(exec_group = "go"),
             executable = True,
         ),
         "_go_context_data": attr.label(default = "@io_bazel_rules_go//:go_context_data"),
@@ -101,7 +114,8 @@ gazelle_main = rule(
         "_v2_language": attr.label(default = Label("//v2/language"), providers = [GoArchive]),
     } | CGO_ATTRS,
     fragments = CGO_FRAGMENTS,
-    toolchains = ["@io_bazel_rules_go//go:toolchain"] + CGO_TOOLCHAINS,
+    toolchains = [_GO_TOOLCHAIN] + CGO_TOOLCHAINS,
+    exec_groups = {"go": exec_group(toolchains = [_GO_TOOLCHAIN])},
 )
 
 def gazelle_binary(name, languages, version = 0, **kwargs):
