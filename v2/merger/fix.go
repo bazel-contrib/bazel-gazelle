@@ -218,8 +218,8 @@ func newLoadIndex(f *rule.File, after []string) int {
 		}
 		break
 	}
-	for _, r := range f.Rules {
-		for _, a := range after {
+	for _, a := range after {
+		for _, r := range f.Rules {
 			if r.Kind() == a && r.Index() >= index {
 				index = r.Index() + 1
 			}
