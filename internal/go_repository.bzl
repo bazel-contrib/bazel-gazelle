@@ -119,7 +119,7 @@ Authorization: Bearer RANDOM-TOKEN
 # We can't disable timeouts on Bazel, but we can set them to large values.
 _GO_REPOSITORY_TIMEOUT = 86400
 
-def _go_repository_impl(ctx):
+def _go_repository_impl(ctx):  # type: (repository_ctx) -> Any
     # TODO(#549): vcs repositories are not cached and still need to be fetched.
     # Download the repository or module.
     fetch_repo_args = None
@@ -415,6 +415,9 @@ repo(
 
     # Apply patches if necessary.
     patch(ctx)
+    if ctx.attr.internal_only_do_not_use_generate_mod_tidy_config:
+        ctx.file("_bazel_go_mod_tidy/BUILD.bazel", "exports_files(['ROOT'])\n")
+        ctx.file("_bazel_go_mod_tidy/ROOT", "")
 
     if reproducible and hasattr(ctx, "repo_metadata"):
         return ctx.repo_metadata(reproducible = True)
@@ -722,5 +725,6 @@ go_repository = repository_rule(
             """,
         ),
         "internal_only_do_not_use_apparent_name": attr.string(doc = "Internal usage only"),
+        "internal_only_do_not_use_generate_mod_tidy_config": attr.bool(doc = "Internal usage only"),
     },
 )

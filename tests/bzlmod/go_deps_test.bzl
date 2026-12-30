@@ -232,6 +232,29 @@ def _run_go_deps_instance(env, expect, case, instance_name, isolated, isolate_mo
 
 go_deps_test = unittest.make(_go_deps_test_impl)
 
+def _patched_module_manifest_test_impl(ctx):  # type: (ctx) -> list
+    env = unittest.begin(ctx)
+    for enabled in [False, True]:
+        spec = json.decode(MODULE_OVERRIDE_TEST)
+        spec["modules"][0]["tags"]["config"] = [{"generate_mod_tidy_config": enabled}]
+        case = parse_go_deps_test_case(json.encode(spec))
+        module_ctx = _mock_module_ctx(case, case.executions.get("main", {}), False)
+        metadata = go_deps_impl(module_ctx)
+        name = "bazel_gazelle_go_mod_tidy_config"
+        asserts.equals(env, enabled, name in module_ctx._state.repos)
+        asserts.equals(env, enabled, name in metadata.root_module_direct_deps)
+        patched = module_ctx._state.repos["ex_mod"]
+        asserts.equals(env, enabled, getattr(patched, "internal_only_do_not_use_generate_mod_tidy_config", False))
+        if enabled:
+            entries = module_ctx._state.repos[name].modules
+            asserts.equals(env, 1, len(entries))
+            entry = json.decode(entries["@ex_mod//_bazel_go_mod_tidy:ROOT"])
+            asserts.equals(env, "golang.org/x/mod", entry["path"])
+            asserts.equals(env, "v0.40.0", entry["version"])
+    return unittest.end(env)
+
+patched_module_manifest_test = unittest.make(_patched_module_manifest_test_impl)
+
 def _go_deps_host_vcs_env_test_impl(ctx):
     env = unittest.begin(ctx)
     expect = truth.expect(env)
@@ -284,7 +307,7 @@ def _go_deps_host_vcs_env_test_impl(ctx):
 
 go_deps_host_vcs_env_test = unittest.make(_go_deps_host_vcs_env_test_impl)
 
-def go_deps_test_suite(name):
+def go_deps_test_suite(name):  # type: (str) -> None
     """Defines the go_deps tests and a test_suite that runs them.
 
     Args:
@@ -304,10 +327,12 @@ def go_deps_test_suite(name):
         name = vcs_env_test_name,
         tags = tags,
     )
+    manifest_test_name = name + "_patched_module_manifest_test"
+    patched_module_manifest_test(name = manifest_test_name, tags = tags)
     native.test_suite(
         name = name,
         tags = tags,
-        tests = [":" + test_name, ":" + vcs_env_test_name],
+        tests = [":" + test_name, ":" + vcs_env_test_name, ":" + manifest_test_name],
     )
 
 def _mock_module_ctx(case, executions, isolated, isolate_module = None, environ = {}, cache_go_env = {}):
@@ -583,6 +608,7 @@ def _make_mock_path(case, name, basename, dirname, exists, is_dir):
 def _mock_module_ctx_declare_repo(state, rule, *, name, **kwargs):
     if name in state.repos:
         fail("test case {}: repo '{}' declared multiple times".format(state.case.name, name))
+
     # Mock paths are relative to the test directory. Match the converter's
     # /test prefix for absolute paths reported by Go in slow mode.
     local_path = kwargs.get("local_path")
