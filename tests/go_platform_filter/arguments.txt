@@ -1,0 +1,2 @@
+update
+-go_platforms=linux_amd64

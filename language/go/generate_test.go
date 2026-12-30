@@ -558,3 +558,101 @@ service S {}
 		})
 	}
 }
+
+func TestGoPlatformsConstraints(t *testing.T) {
+	const prefix = "@io_bazel_rules_go//go/platform:"
+	for _, tc := range []struct {
+		name, expr, goos, goarch, cgoExpr string
+		os, arch, pairs                   []string
+		generic                           bool
+	}{
+		{name: "generic", generic: true},
+		{name: "linux excludes android", expr: "linux", os: []string{"linux"}},
+		{name: "darwin excludes ios", expr: "darwin", os: []string{"darwin"}},
+		{name: "unix excludes other unixes", expr: "unix", os: []string{"linux", "darwin"}},
+		{name: "non-windows", expr: "!windows", os: []string{"linux", "darwin"}},
+		{name: "exact excluded pair", expr: "darwin && amd64"},
+		{name: "architecture", expr: "amd64", arch: []string{"amd64"}},
+		{name: "shared architecture", expr: "arm64", arch: []string{"arm64"}},
+		{name: "excluded architecture", expr: "386"},
+		{name: "exact linux amd64", expr: "linux && amd64", pairs: []string{"linux_amd64"}},
+		{name: "exact linux arm64", expr: "linux && arm64", pairs: []string{"linux_arm64"}},
+		{name: "explicit architecture union", expr: "linux && (amd64 || arm64)", pairs: []string{"linux_amd64", "linux_arm64"}},
+		{name: "linux filename", goos: "linux", os: []string{"linux"}},
+		{name: "unsupported filename", goos: "windows"},
+		{name: "excluded pair filename", goos: "darwin", goarch: "amd64"},
+		{name: "pair filename", goos: "linux", goarch: "amd64", pairs: []string{"linux_amd64"}},
+		{name: "negation", expr: "!linux", os: []string{"darwin"}},
+		{name: "cgo OS flags", cgoExpr: "linux", os: []string{"linux"}},
+		{name: "cgo flags", cgoExpr: "linux && arm64", pairs: []string{"linux_arm64"}},
+		{name: "cgo intersects source", expr: "darwin", cgoExpr: "linux"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := testConfig(t, "-go_platforms=linux_amd64,linux_arm64,darwin_arm64")
+			parseTags := func(expr string) *buildTags {
+				if expr == "" {
+					return nil
+				}
+				tags, err := readTagsFromContent([]byte("//go:build " + expr + "\n\npackage p\n"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return tags
+			}
+			info := fileInfo{goos: tc.goos, goarch: tc.goarch, tags: parseTags(tc.expr)}
+			var cgo *cgoTagsAndOpts
+			if tc.cgoExpr != "" {
+				cgo = &cgoTagsAndOpts{buildTags: parseTags(tc.cgoExpr)}
+			}
+			var sb platformStringsBuilder
+			getPlatformStringsAddFunction(c, info, cgo)(&sb, "dep")
+			want := rule.PlatformStrings{}
+			if tc.generic {
+				want.Generic = []string{"dep"}
+			}
+			if len(tc.os) > 0 {
+				want.OS = make(map[string][]string)
+				for _, os := range tc.os {
+					want.OS[prefix+os] = []string{"dep"}
+				}
+			}
+			if len(tc.arch) > 0 {
+				want.Arch = make(map[string][]string)
+				for _, arch := range tc.arch {
+					want.Arch[prefix+arch] = []string{"dep"}
+				}
+			}
+			if len(tc.pairs) > 0 {
+				want.Platform = make(map[rule.PlatformConstraint][]string)
+				for _, pair := range tc.pairs {
+					os, arch, _ := strings.Cut(pair, "_")
+					want.Platform[rule.PlatformConstraint{Platform: rule.Platform{OS: os, Arch: arch}, ConstraintPrefix: prefix}] = []string{"dep"}
+				}
+			}
+			if diff := cmp.Diff(want, filterPlatforms(sb.build(), getGoConfig(c).platforms)); diff != "" {
+				t.Errorf("(-want, +got): %s", diff)
+			}
+		})
+	}
+}
+
+func TestGoPlatformsMixedConstraints(t *testing.T) {
+	c, _, _ := testConfig(t, "-go_platforms=linux_amd64,linux_arm64,darwin_arm64")
+	var sb platformStringsBuilder
+	for _, info := range []fileInfo{{goos: "linux"}, {goarch: "amd64"}, {goos: "darwin", goarch: "arm64"}} {
+		getPlatformStringsAddFunction(c, info, nil)(&sb, "shared")
+	}
+	got := filterPlatforms(sb.build(), getGoConfig(c).platforms)
+	if len(got.Platform) != 3 || len(got.OS) != 0 || len(got.Arch) != 0 {
+		t.Fatalf("unexpected constraints: %#v", got)
+	}
+	for p := range got.Platform {
+		if (p.OS != "linux" || (p.Arch != "amd64" && p.Arch != "arm64")) && (p.OS != "darwin" || p.Arch != "arm64") {
+			t.Errorf("unsupported pair: %v", p)
+		}
+	}
+	getPlatformStringsAddFunction(c, fileInfo{}, nil)(&sb, "shared")
+	if diff := cmp.Diff(rule.PlatformStrings{Generic: []string{"shared"}}, filterPlatforms(sb.build(), getGoConfig(c).platforms)); diff != "" {
+		t.Errorf("unconditional import should dominate: %s", diff)
+	}
+}

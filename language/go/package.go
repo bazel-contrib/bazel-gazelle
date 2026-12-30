@@ -24,9 +24,9 @@ import (
 	"strings"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
-	"github.com/bazelbuild/bazel-gazelle/language/proto"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	"github.com/bazelbuild/bazel-gazelle/language/proto"
 )
 
 // goPackage contains metadata for a set of .go and .proto files that can be
@@ -582,6 +582,44 @@ func (sb *platformStringsBuilder) build() rule.PlatformStrings {
 	if ps.Platform != nil {
 		for _, ss := range ps.Platform {
 			sort.Strings(ss)
+		}
+	}
+	return ps
+}
+
+func filterPlatforms(ps rule.PlatformStrings, platforms []rule.Platform) rule.PlatformStrings {
+	if platforms != nil {
+		allowedOS := make(map[string]bool)
+		allowedArch := make(map[string]bool)
+		allowedPlatform := make(map[rule.Platform]bool)
+		for _, p := range platforms {
+			allowedOS[p.OS] = true
+			allowedArch[p.Arch] = true
+			allowedPlatform[p] = true
+		}
+		for os := range ps.OS {
+			if !allowedOS[os[strings.LastIndexByte(os, ':')+1:]] {
+				delete(ps.OS, os)
+			}
+		}
+		for arch := range ps.Arch {
+			if !allowedArch[arch[strings.LastIndexByte(arch, ':')+1:]] {
+				delete(ps.Arch, arch)
+			}
+		}
+		for p := range ps.Platform {
+			if !allowedPlatform[p.Platform] {
+				delete(ps.Platform, p)
+			}
+		}
+		if len(ps.OS) == 0 {
+			ps.OS = nil
+		}
+		if len(ps.Arch) == 0 {
+			ps.Arch = nil
+		}
+		if len(ps.Platform) == 0 {
+			ps.Platform = nil
 		}
 	}
 	return ps

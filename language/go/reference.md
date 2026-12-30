@@ -210,3 +210,11 @@ The following transformations are performed:
 This transformation is only applied in the default proto mode. Since Gazelle will run in legacy proto mode if `go_proto_library.bzl` is loaded, this transformation is not usually applied. You can set the proto mode explicitly using the directive `# gazelle:proto default`.
 
 **Update loads of gazelle rule (fix and update)**: Gazelle will remove loads of `gazelle` from `@io_bazel_rules_go//go:def.bzl`. It will automatically add a load from `@bazel_gazelle//:def.bzl` if `gazelle` is not loaded from another location.
+
+## `go_platforms`
+
+`# gazelle:go_platforms linux_amd64,linux_arm64,darwin_arm64` limits generated
+platform-specific dependency and compiler flag conditions to the listed Go
+platforms. The `-go_platforms` flag sets the initial value. The default is all
+platforms; an empty value or `all` restores it in a subtree. Source and embedded
+file declarations keep all platforms so rules_go can apply source constraints.
