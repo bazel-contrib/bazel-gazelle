@@ -5,6 +5,8 @@ load("//internal/bzlmod:go_deps.bzl", "go_deps_impl")
 load("//tests/bzlmod:go_deps_test_case.bzl", "parse_go_deps_test_case")
 load("//tests/bzlmod/go_deps:archive_override.bzl", ARCHIVE_OVERRIDE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:archive_override_unmatched.bzl", ARCHIVE_OVERRIDE_UNMATCHED_TEST = "TEST")
+load("//tests/bzlmod/go_deps:bazel_dep_name_other_repo.bzl", BAZEL_DEP_NAME_OTHER_REPO_TEST = "TEST")
+load("//tests/bzlmod/go_deps:bazel_dep_name_shared_repo.bzl", BAZEL_DEP_NAME_SHARED_REPO_TEST = "TEST")
 load("//tests/bzlmod/go_deps:bcr_go_mod.bzl", BCR_GO_MOD_TEST = "TEST")
 load("//tests/bzlmod/go_deps:bcr_go_mod_fast_imprecise.bzl", BCR_GO_MOD_FAST_IMPRECISE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:build_naming_conventions.bzl", BUILD_NAMING_CONVENTIONS_TEST = "TEST")
@@ -74,6 +76,8 @@ load("//tests/bzlmod/go_deps:workspace_mvs_pruning_fast_imprecise.bzl", WORKSPAC
 _GO_DEPS_TEST_CASES = [
     ARCHIVE_OVERRIDE_TEST,
     ARCHIVE_OVERRIDE_UNMATCHED_TEST,
+    BAZEL_DEP_NAME_OTHER_REPO_TEST,
+    BAZEL_DEP_NAME_SHARED_REPO_TEST,
     BUILD_NAMING_CONVENTIONS_TEST,
     BCR_GO_MOD_FAST_IMPRECISE_TEST,
     BCR_GO_MOD_TEST,

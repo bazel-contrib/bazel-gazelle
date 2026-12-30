@@ -1,5 +1,25 @@
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//internal/bzlmod:utils.bzl", "with_replaced_or_new_fields")
+load("//internal/bzlmod:utils.bzl", "module_name_from_repo_name", "with_replaced_or_new_fields")
+
+def _module_name_from_repo_name_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for repo_name, want in {
+        "": "",
+        "gazelle+": "gazelle",
+        "gazelle+0.50.0": "gazelle",
+        "gazelle~": "gazelle",
+        "gazelle~0.50.0": "gazelle",
+        "platforms": "platforms",
+        "+go_deps+com_example": "",
+        "gazelle++go_deps+com_example": "",
+        "gazelle~~go_deps~com_example": "",
+        "gazelle~0.50.0~go_deps~com_example": "",
+        "_main~go_deps~com_example": "",
+    }.items():
+        asserts.equals(env, want, module_name_from_repo_name(repo_name))
+    return unittest.end(env)
+
+module_name_from_repo_name_test = unittest.make(_module_name_from_repo_name_test_impl)
 
 _BEFORE_STRUCT = struct(
     direct = True,
@@ -28,5 +48,6 @@ with_replaced_or_new_fields_test = unittest.make(_with_replaced_or_new_fields_te
 def utils_test_suite(name):
     unittest.suite(
         name,
+        module_name_from_repo_name_test,
         with_replaced_or_new_fields_test,
     )

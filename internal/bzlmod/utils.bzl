@@ -56,6 +56,20 @@ def get_directive_value(directives, key):
 
     return value
 
+def module_name_from_repo_name(repo_name):
+    """Get the Bazel module name from a canonical repo name.
+
+    Args:
+        repo_name: A canonical repo name, like "gazelle+" or "gazelle+0.50.0".
+            Bazel 7 uses "~" instead of "+".
+
+    Returns:
+        The module name, or "" for the main repo and for repos created by
+        module extensions.
+    """
+    name, _, rest = repo_name.replace("~", "+").partition("+")
+    return "" if "+" in rest else name
+
 def with_replaced_or_new_fields(_struct, **replacements):
     """Provides a shallow copy of a structure with replacements and/or new fields
 
