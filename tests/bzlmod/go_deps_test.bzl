@@ -38,8 +38,8 @@ load("//tests/bzlmod/go_deps:missing_sum_facts.bzl", MISSING_SUM_FACTS_TEST = "T
 load("//tests/bzlmod/go_deps:module.bzl", MODULE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:module_dev_deps.bzl", MODULE_DEV_DEPS_TEST = "TEST")
 load("//tests/bzlmod/go_deps:module_local_path.bzl", MODULE_LOCAL_PATH_TEST = "TEST")
-load("//tests/bzlmod/go_deps:module_local_path_fast_imprecise.bzl", MODULE_LOCAL_PATH_FAST_IMPRECISE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:module_local_path_conflict.bzl", MODULE_LOCAL_PATH_CONFLICT_TEST = "TEST")
+load("//tests/bzlmod/go_deps:module_local_path_fast_imprecise.bzl", MODULE_LOCAL_PATH_FAST_IMPRECISE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:module_override.bzl", MODULE_OVERRIDE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:module_tag_version_normalize.bzl", MODULE_TAG_VERSION_NORMALIZE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:module_tag_version_normalize_fast_imprecise.bzl", MODULE_TAG_VERSION_NORMALIZE_FAST_IMPRECISE_TEST = "TEST")
@@ -268,6 +268,18 @@ def _patched_module_manifest_test_impl(ctx):  # type: (ctx) -> list
             prefix = "/test/" if source == REPLACE_DIR_MOD_TEST else ""
             asserts.equals(env, prefix + "replace_dir_mod/" + replacement, entry["replace"])
             asserts.equals(env, None, entry["replace_version"])
+    spec = json.decode(REPLACE_VERSION_WORK_TEST)
+    tags = spec["modules"][0]["tags"]
+    tags["config"] = [{"generate_mod_tidy_config": True}]
+    tags["module_override"] = [{"path": "golang.org/x/mod", "patch_cmds": ["touch patched"]}]
+    case = parse_go_deps_test_case(json.encode(spec))
+    module_ctx = _mock_module_ctx(case, case.executions.get("main", {}), False)
+    go_deps_impl(module_ctx)
+    entries = module_ctx._state.repos["bazel_gazelle_go_mod_tidy_config"].modules
+    entry = json.decode(entries["@org_golang_x_mod//_bazel_go_mod_tidy:ROOT"])
+    asserts.equals(env, "v0.40.0", entry["version"])
+    asserts.equals(env, "golang.org/x/mod", entry["replace"])
+    asserts.equals(env, "v0.39.0", entry["replace_version"])
     return unittest.end(env)
 
 patched_module_manifest_test = unittest.make(_patched_module_manifest_test_impl)
