@@ -31,7 +31,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -151,7 +150,7 @@ func (f recurseFlag) IsBoolFlag() bool {
 }
 
 func (ucr *updateConfigurer) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config) {
-	fs.IntVar(&ucr.jobs, "jobs", runtime.GOMAXPROCS(0), "maximum parallel BUILD formatting jobs")
+	fs.IntVar(&ucr.jobs, "jobs", 1, "maximum parallel BUILD formatting jobs; values above 1 require independent syntax trees")
 	fs.BoolVar(&ucr.skipFormatUnchanged, "skip_format_unchanged", os.Getenv("GAZELLE_SKIP_FORMAT_UNCHANGED") == "1", "skip formatting unmodified BUILD files; plugins that edit syntax trees directly must call File.MarkModified")
 	uc := &updateConfig{}
 	c.Exts[updateName] = uc
@@ -1349,19 +1348,8 @@ func mappedKindsCacheKey(mappedKinds []config.MappedKind) string {
 		mk := mappedKinds[0]
 		return mk.FromKind + "\x00" + mk.KindName + "\x00" + mk.KindLoad
 	}
-	sorted := make([]config.MappedKind, len(mappedKinds))
-	copy(sorted, mappedKinds)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].FromKind != sorted[j].FromKind {
-			return sorted[i].FromKind < sorted[j].FromKind
-		}
-		if sorted[i].KindName != sorted[j].KindName {
-			return sorted[i].KindName < sorted[j].KindName
-		}
-		return sorted[i].KindLoad < sorted[j].KindLoad
-	})
 	var b strings.Builder
-	for i, mk := range sorted {
+	for i, mk := range mappedKinds {
 		if i > 0 {
 			b.WriteByte('\x01')
 		}

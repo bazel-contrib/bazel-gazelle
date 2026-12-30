@@ -935,3 +935,87 @@ func TestScalarMergeStillNormalizesEscapedTokens(t *testing.T) {
 		t.Fatalf("escaped token was retained: %s", got)
 	}
 }
+
+func TestSyncPendingEmptyMacro(t *testing.T) {
+	f, err := LoadMacroData("deps.bzl", "", "deps", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(f.Format())
+	if !strings.Contains(got, "def deps():") || !strings.Contains(got, "pass") {
+		t.Fatalf("macro missing: %s", got)
+	}
+}
+
+func TestDirectEditsRefreshStatementIndexes(t *testing.T) {
+	for _, syncFirst := range []bool{false, true} {
+		f, err := LoadData("BUILD.bazel", "", []byte("filegroup(name = \"first\")\nfilegroup(name = \"second\")\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.File.Stmt = append([]bzl.Expr{&bzl.CommentBlock{Comments: bzl.Comments{After: []bzl.Comment{{Token: "# license"}}}}}, f.File.Stmt...)
+		f.MarkModified()
+		if syncFirst {
+			f.Sync()
+		}
+		f.Rules[1].Delete()
+		got := string(f.Format())
+		if !strings.Contains(got, "first") || strings.Contains(got, "second") {
+			t.Fatalf("deleted wrong rule: %s", got)
+		}
+	}
+}
+
+func TestDefaultSortedAttrsArePerRule(t *testing.T) {
+	a, b := NewRule("custom", "a"), NewRule("custom", "b")
+	keys := a.SortedAttrs()
+	keys[1] = "args"
+	a.SetSortedAttrs(keys)
+	if !reflect.DeepEqual(b.SortedAttrs(), []string{"deps", "srcs"}) {
+		t.Fatalf("defaults changed: %v", b.SortedAttrs())
+	}
+}
+
+func TestMergeTracksCommentRemovalWithSharedRHS(t *testing.T) {
+	old := RemoveNoopKeepComments
+	RemoveNoopKeepComments = true
+	defer func() { RemoveNoopKeepComments = old }()
+	f, err := LoadData("BUILD.bazel", "", []byte("package(default_visibility = VIS,  # keep\n features = [\"foo\"])\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := NewRule("package", "")
+	src.SetAttr("default_visibility", f.Rules[0].Attr("default_visibility"))
+	if err := MergeRules(src, f.Rules[0], map[string]bool{"default_visibility": true}, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	if !f.IsModified() {
+		t.Fatal("comment removal was not tracked")
+	}
+	if got := string(f.Format()); strings.Contains(got, "# keep") {
+		t.Fatalf("keep retained: %s", got)
+	}
+}
+
+type inPlaceListMerger struct{}
+
+func (inPlaceListMerger) BzlExpr() bzl.Expr { return &bzl.ListExpr{} }
+func (inPlaceListMerger) Merge(other bzl.Expr) bzl.Expr {
+	list := other.(*bzl.ListExpr)
+	list.List = append(list.List, &bzl.StringExpr{Value: "new"})
+	return list
+}
+func TestInPlaceMergeMarksFileModified(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte("custom(name = \"target\", values = [\"old\"])\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := NewRule("custom", "target")
+	src.SetAttr("values", inPlaceListMerger{})
+	if err := MergeRules(src, f.Rules[0], map[string]bool{"values": true}, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	if !f.IsModified() {
+		t.Fatal("in-place merge was not tracked")
+	}
+}

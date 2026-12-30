@@ -54,12 +54,12 @@ func MergeRules(src, dst *Rule, mergeable map[string]bool, filename string) erro
 		if _, ok := src.attrs[key]; ok || !mergeable[key] || ShouldKeep(dstAttr.expr) {
 			continue
 		}
-		if mergedValue, err := mergeAttrValues(nil, &dstAttr); err != nil {
+		if mergedValue, mutated, err := mergeAttrValues(nil, &dstAttr); err != nil {
 			start, end := dstAttr.expr.RHS.Span()
 			errs = append(errs, fmt.Errorf("%s:%d.%d-%d.%d: could not merge expression: %w", filename, start.Line, start.LineRune, end.Line, end.LineRune, err))
 		} else if mergedValue == nil {
 			dst.DelAttr(key)
-		} else if mergedValue != dstAttr.expr.RHS {
+		} else if mutated || mergedValue != dstAttr.expr.RHS {
 			dst.SetAttr(key, mergedValue)
 		}
 	}
@@ -69,12 +69,12 @@ func MergeRules(src, dst *Rule, mergeable map[string]bool, filename string) erro
 		if dstAttr, ok := dst.attrs[key]; !ok {
 			dst.SetAttr(key, srcAttr.expr.RHS)
 		} else if mergeable[key] { // Defer the ShouldKeep check to mergeAttrValues
-			if mergedValue, err := mergeAttrValues(&srcAttr, &dstAttr); err != nil {
+			if mergedValue, mutated, err := mergeAttrValues(&srcAttr, &dstAttr); err != nil {
 				start, end := dstAttr.expr.RHS.Span()
 				errs = append(errs, fmt.Errorf("%s:%d.%d-%d.%d: could not merge expression: %w", filename, start.Line, start.LineRune, end.Line, end.LineRune, err))
 			} else if mergedValue == nil {
 				dst.DelAttr(key)
-			} else if mergedValue != dstAttr.expr.RHS {
+			} else if mutated || mergedValue != dstAttr.expr.RHS {
 				dst.SetAttr(key, mergedValue)
 			}
 		}
@@ -135,7 +135,8 @@ func areScalarsAndEqual(x, y bzl.Expr) bool {
 
 // mergeAttrValues combines information from src and dst and returns a merged
 // expression. dst may be modified during this process. The returned expression
-// may be different from dst when a structural change is needed.
+// may be different from dst when a structural change is needed. The boolean
+// reports in-place mutations, including custom mergers whose effects are opaque.
 //
 // The following kinds of expressions are recognized.
 //
@@ -150,18 +151,19 @@ func areScalarsAndEqual(x, y bzl.Expr) bool {
 //
 // An error is returned if the expressions can't be merged, for example
 // because they are not in one of the above formats.
-func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, error) {
+func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, bool, error) {
+	mutated := false
 	// Maintain a "noop" behavior when expression should be kept.
 	var mergedScalarDst bzl.Expr
 	if ShouldKeep(dstAttr.expr) {
 		mergedScalarDst = dstAttr.expr.RHS
 	}
 	if ShouldKeep(dstAttr.expr.RHS) {
-		return mergedScalarDst, nil
+		return mergedScalarDst, mutated, nil
 	}
 	dst := dstAttr.expr.RHS
 	if srcAttr == nil && (dst == nil || isScalar(dst)) {
-		return mergedScalarDst, nil
+		return mergedScalarDst, mutated, nil
 	}
 	if srcAttr != nil && isScalar(srcAttr.expr.RHS) {
 		// Check if the scalars are equal, in which case a keep comment is a noop.
@@ -172,28 +174,29 @@ func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, error) {
 			if mergedScalarDst != nil {
 				dstAttr.expr.Comments = removeKeep(dstAttr.expr)
 				keepRemoved = true
+				mutated = true
 			}
 		} else if mergedScalarDst != nil {
-			return mergedScalarDst, nil
+			return mergedScalarDst, mutated, nil
 		}
 		if equal && !keepRemoved && scalarExprsIdentical(srcAttr.expr.RHS, dstAttr.expr.RHS) {
-			return dstAttr.expr.RHS, nil
+			return dstAttr.expr.RHS, mutated, nil
 		}
-		return srcAttr.expr.RHS, nil
+		return srcAttr.expr.RHS, mutated, nil
 	}
 
 	// Check ShouldKeep here instead of the beginning of the function to allow possibility for removing keep comments above.
 	if ShouldKeep(dstAttr.expr) {
-		return mergedScalarDst, nil
+		return mergedScalarDst, mutated, nil
 	}
 
 	if _, ok := dstAttr.val.(Merger); srcAttr == nil && ok {
-		return nil, nil
+		return nil, mutated, nil
 	}
 
 	if srcAttr != nil {
 		if srcMerger, ok := srcAttr.val.(Merger); ok {
-			return srcMerger.Merge(dst), nil
+			return srcMerger.Merge(dst), true, nil
 		}
 	}
 	var srcExprs platformStringsExprs
@@ -201,19 +204,19 @@ func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, error) {
 	if srcAttr != nil {
 		srcExprs, err = extractPlatformStringsExprs(srcAttr.expr.RHS)
 		if err != nil {
-			return nil, err
+			return nil, mutated, err
 		}
 	}
 
 	dstExprs, err := extractPlatformStringsExprs(dst)
 	if err != nil {
-		return nil, err
+		return nil, mutated, err
 	}
 	mergedExprs, err := mergePlatformStringsExprs(srcExprs, dstExprs)
 	if err != nil {
-		return nil, err
+		return nil, mutated, err
 	}
-	return makePlatformStringsExpr(mergedExprs), nil
+	return makePlatformStringsExpr(mergedExprs), mutated, nil
 }
 
 func mergePlatformStringsExprs(src, dst platformStringsExprs) (platformStringsExprs, error) {

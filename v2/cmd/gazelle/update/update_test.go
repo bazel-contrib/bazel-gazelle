@@ -189,3 +189,40 @@ func (removeRuleTestLanguage) Kinds() []rule.KindInfo {
 func (removeRuleTestLanguage) Generate(context.Context, language.GenerateArgs) (language.GenerateResult, error) {
 	return language.GenerateResult{Empty: []*rule.Rule{rule.NewRule("filegroup", "target")}}, nil
 }
+
+func TestMappedKindsCacheKeyPreservesOrder(t *testing.T) {
+	a := config.MappedKind{FromKind: "filegroup", KindName: "wrapped", KindLoad: "//tools:a.bzl"}
+	b := config.MappedKind{FromKind: "alias", KindName: "other", KindLoad: "//tools:b.bzl"}
+	if mappedKindsCacheKey([]config.MappedKind{a, b}) == mappedKindsCacheKey([]config.MappedKind{b, a}) {
+		t.Fatal("mapping order lost")
+	}
+}
+
+type sharedExprLanguage struct{ expr any }
+
+func (sharedExprLanguage) Name() string           { return "shared_expr" }
+func (sharedExprLanguage) Kinds() []rule.KindInfo { return []rule.KindInfo{{Name: "filegroup"}} }
+func (l sharedExprLanguage) Generate(_ context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
+	r := rule.NewRule("filegroup", "generated")
+	r.SetAttr("srcs", l.expr)
+	return language.GenerateResult{Gen: []*rule.Rule{r}}, nil
+}
+func TestSharedExpressionsFormatSeriallyByDefault(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 16; i++ {
+		pkg := filepath.Join(dir, fmt.Sprint(i))
+		if err := os.Mkdir(pkg, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkg, "BUILD.bazel"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expr := rule.ExprFromValue([]string{"a.txt", "z.txt"})
+	if err := Run(t.Context(), []language.Language{sharedExprLanguage{expr: expr}}, dir, []string{"-r"}); err != nil {
+		t.Fatal(err)
+	}
+}

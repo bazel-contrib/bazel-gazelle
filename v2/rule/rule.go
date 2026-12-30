@@ -80,7 +80,8 @@ type File struct {
 
 	// modified reports whether Sync, SyncMacroFile, or SortMacro has applied
 	// any AST mutation since the file was loaded.
-	modified bool
+	modified       bool
+	syntaxModified bool
 }
 
 // IsModified reports whether this file has been mutated via File/Rule/Load
@@ -106,6 +107,7 @@ func (f *File) IsModified() bool {
 // unchanged files know it must be reformatted.
 func (f *File) MarkModified() {
 	f.modified = true
+	f.syntaxModified = true
 }
 
 // EmptyFile creates a File wrapped around an empty syntax tree.
@@ -335,7 +337,31 @@ func (f *File) MacroName() string {
 // Sync writes all changes back to the wrapped syntax tree. This should be
 // called after editing operations, before reading the syntax tree again.
 func (f *File) Sync() {
-	structuralChange := false
+	structuralChange := f.function != nil && !f.function.inserted
+	if f.syntaxModified {
+		indexes := make(map[bzl.Expr]int, len(f.File.Stmt))
+		for i, expr := range f.File.Stmt {
+			indexes[expr] = i
+		}
+		for _, load := range f.Loads {
+			if i, ok := indexes[load.expr]; ok && !load.inserted {
+				load.index = i
+			}
+		}
+		if f.function != nil {
+			clear(indexes)
+			for i, expr := range f.function.stmt.Body {
+				indexes[expr] = i
+			}
+		}
+		for _, r := range f.Rules {
+			if i, ok := indexes[r.expr]; ok && !r.inserted {
+				r.index = i
+			}
+		}
+		f.syntaxModified = false
+		structuralChange = true
+	}
 	for _, s := range f.Loads {
 		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
 			f.modified = true
@@ -357,6 +383,7 @@ func (f *File) Sync() {
 	if !structuralChange {
 		return
 	}
+	f.modified = true
 
 	var loadInserts, loadDeletes, loadStmts []*stmt
 	var r, w int
@@ -838,8 +865,6 @@ type attrValue struct {
 	val interface{}
 }
 
-var defaultSortedAttrs = []string{"deps", "srcs"}[:2:2]
-
 // NewRule creates a new, empty rule with the given kind and name.
 func NewRule(kind, name string) *Rule {
 	kindIdent := createDotExpr(kind)
@@ -849,7 +874,7 @@ func NewRule(kind, name string) *Rule {
 		stmt:        stmt{expr: call},
 		kind:        kind,
 		attrs:       map[string]attrValue{},
-		sortedAttrs: defaultSortedAttrs,
+		sortedAttrs: []string{"deps", "srcs"},
 	}
 	if name != "" {
 		nameAttr := attrValue{
