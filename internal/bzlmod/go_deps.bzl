@@ -329,8 +329,9 @@ def go_deps_impl(module_ctx):  # type: (module_ctx) -> Any
             go_repository_args["internal_only_do_not_use_generate_mod_tidy_config"] = True
             tidy_modules["@{}//_bazel_go_mod_tidy:ROOT".format(go_module.repo_name)] = json.encode({
                 "path": go_module.importpath,
-                "version": go_module.version,
-                "replace": go_module.replace_path or go_module.importpath,
+                "version": go_module.pre_replace_version or go_module.version,
+                "replace": go_module.local_path or go_module.replace_path or go_module.importpath,
+                "replace_version": go_module.version if go_module.replace_path else None,
             })
         module_ctx.declare_repo(go_repository, **go_repository_args)
 
@@ -340,7 +341,8 @@ def go_deps_impl(module_ctx):  # type: (module_ctx) -> Any
             name = "bazel_gazelle_go_mod_tidy_config",
             modules = tidy_modules,
         )
-        direct_deps.append("bazel_gazelle_go_mod_tidy_config")
+        manifest_deps = direct_dev_deps if module_ctx.is_dev_dependency(config_tag) else direct_deps
+        manifest_deps.append("bazel_gazelle_go_mod_tidy_config")
 
     if "rules_proto" not in reserved_repo_names:
         # The BUILD files of Go modules may still load proto rules from

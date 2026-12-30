@@ -234,15 +234,17 @@ go_deps_test = unittest.make(_go_deps_test_impl)
 
 def _patched_module_manifest_test_impl(ctx):  # type: (ctx) -> list
     env = unittest.begin(ctx)
-    for enabled in [False, True]:
+    for enabled, dev in [(False, False), (True, False), (True, True)]:
         spec = json.decode(MODULE_OVERRIDE_TEST)
-        spec["modules"][0]["tags"]["config"] = [{"generate_mod_tidy_config": enabled}]
+        tags = spec["modules"][0].setdefault("tags_dev" if dev else "tags", {})
+        tags["config"] = [{"generate_mod_tidy_config": enabled}]
         case = parse_go_deps_test_case(json.encode(spec))
         module_ctx = _mock_module_ctx(case, case.executions.get("main", {}), False)
         metadata = go_deps_impl(module_ctx)
         name = "bazel_gazelle_go_mod_tidy_config"
         asserts.equals(env, enabled, name in module_ctx._state.repos)
-        asserts.equals(env, enabled, name in metadata.root_module_direct_deps)
+        asserts.equals(env, enabled and not dev, name in metadata.root_module_direct_deps)
+        asserts.equals(env, enabled and dev, name in metadata.root_module_direct_dev_deps)
         patched = module_ctx._state.repos["ex_mod"]
         asserts.equals(env, enabled, getattr(patched, "internal_only_do_not_use_generate_mod_tidy_config", False))
         if enabled:
@@ -251,6 +253,21 @@ def _patched_module_manifest_test_impl(ctx):  # type: (ctx) -> list
             entry = json.decode(entries["@ex_mod//_bazel_go_mod_tidy:ROOT"])
             asserts.equals(env, "golang.org/x/mod", entry["path"])
             asserts.equals(env, "v0.40.0", entry["version"])
+    for source in [REPLACE_DIR_MOD_TEST, REPLACE_DIR_MOD_FAST_IMPRECISE_TEST]:
+        for version, replacement in [("v0.40.0", "mod_replaced"), ("v0.41.0", "other_fork")]:
+            spec = json.decode(source.replace("v0.40.0", version).replace("mod_replaced", replacement))
+            tags = spec["modules"][0]["tags"]
+            tags.setdefault("config", [{}])[0]["generate_mod_tidy_config"] = True
+            tags["module_override"] = [{"path": "golang.org/x/mod", "patch_cmds": ["touch patched"]}]
+            case = parse_go_deps_test_case(json.encode(spec))
+            module_ctx = _mock_module_ctx(case, case.executions.get("main", {}), False)
+            go_deps_impl(module_ctx)
+            entries = module_ctx._state.repos["bazel_gazelle_go_mod_tidy_config"].modules
+            entry = json.decode(entries["@org_golang_x_mod//_bazel_go_mod_tidy:ROOT"])
+            asserts.equals(env, version, entry["version"])
+            prefix = "/test/" if source == REPLACE_DIR_MOD_TEST else ""
+            asserts.equals(env, prefix + "replace_dir_mod/" + replacement, entry["replace"])
+            asserts.equals(env, None, entry["replace_version"])
     return unittest.end(env)
 
 patched_module_manifest_test = unittest.make(_patched_module_manifest_test_impl)
