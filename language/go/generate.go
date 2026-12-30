@@ -639,7 +639,7 @@ func (g *generator) generateProto(mode proto.Mode, targets []protoTarget, import
 		}
 		var combinedImports platformStringsBuilder
 		for _, target := range targets {
-			builtImports := target.imports.build()
+			builtImports := filterPlatforms(target.imports.build(), gc.platforms)
 			// handle Generics
 			for _, genericString := range builtImports.Generic {
 				// if the generic string is not in the set of generic src strings, add it
@@ -836,16 +836,16 @@ func (g *generator) setCommonAttrs(r *rule.Rule, pkgRel string, visibility []str
 		r.SetAttr("pgoprofile", target.pgoprofile)
 	}
 	if !target.clinkopts.isEmpty() {
-		r.SetAttr("clinkopts", g.options(target.clinkopts.build(), pkgRel))
+		r.SetAttr("clinkopts", g.options(filterPlatforms(target.clinkopts.build(), gc.platforms), pkgRel))
 	}
 	if !target.cppopts.isEmpty() {
-		r.SetAttr("cppopts", g.options(target.cppopts.build(), pkgRel))
+		r.SetAttr("cppopts", g.options(filterPlatforms(target.cppopts.build(), gc.platforms), pkgRel))
 	}
 	if !target.copts.isEmpty() {
-		r.SetAttr("copts", g.options(target.copts.build(), pkgRel))
+		r.SetAttr("copts", g.options(filterPlatforms(target.copts.build(), gc.platforms), pkgRel))
 	}
 	if !target.cxxopts.isEmpty() {
-		r.SetAttr("cxxopts", g.options(target.cxxopts.build(), pkgRel))
+		r.SetAttr("cxxopts", g.options(filterPlatforms(target.cxxopts.build(), gc.platforms), pkgRel))
 	}
 	// Go compiler / linker flags. Unlike the C flags above these are not derived
 	// from source, so they are set directly from the directive. gc_goopts affects
@@ -868,7 +868,7 @@ func (g *generator) setCommonAttrs(r *rule.Rule, pkgRel string, visibility []str
 		}
 		r.SetAttr("embed", colonEmbeds)
 	}
-	r.SetPrivateAttr(gazelleImportsKey, target.imports.build())
+	r.SetPrivateAttr(gazelleImportsKey, filterPlatforms(target.imports.build(), gc.platforms))
 }
 
 func (g *generator) setImportAttrs(r *rule.Rule, importPath string) {

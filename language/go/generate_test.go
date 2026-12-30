@@ -629,7 +629,7 @@ func TestGoPlatformsConstraints(t *testing.T) {
 					want.Platform[rule.PlatformConstraint{Platform: rule.Platform{OS: os, Arch: arch}, ConstraintPrefix: prefix}] = []string{"dep"}
 				}
 			}
-			if diff := cmp.Diff(want, sb.build()); diff != "" {
+			if diff := cmp.Diff(want, filterPlatforms(sb.build(), getGoConfig(c).platforms)); diff != "" {
 				t.Errorf("(-want, +got): %s", diff)
 			}
 		})
@@ -642,7 +642,7 @@ func TestGoPlatformsMixedConstraints(t *testing.T) {
 	for _, info := range []fileInfo{{goos: "linux"}, {goarch: "amd64"}, {goos: "darwin", goarch: "arm64"}} {
 		getPlatformStringsAddFunction(c, info, nil)(&sb, "shared")
 	}
-	got := sb.build()
+	got := filterPlatforms(sb.build(), getGoConfig(c).platforms)
 	if len(got.Platform) != 3 || len(got.OS) != 0 || len(got.Arch) != 0 {
 		t.Fatalf("unexpected constraints: %#v", got)
 	}
@@ -652,7 +652,7 @@ func TestGoPlatformsMixedConstraints(t *testing.T) {
 		}
 	}
 	getPlatformStringsAddFunction(c, fileInfo{}, nil)(&sb, "shared")
-	if diff := cmp.Diff(rule.PlatformStrings{Generic: []string{"shared"}}, sb.build()); diff != "" {
+	if diff := cmp.Diff(rule.PlatformStrings{Generic: []string{"shared"}}, filterPlatforms(sb.build(), getGoConfig(c).platforms)); diff != "" {
 		t.Errorf("unconditional import should dominate: %s", diff)
 	}
 }

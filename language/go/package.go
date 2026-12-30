@@ -62,8 +62,7 @@ type protoTarget struct {
 // than one select expression; dependencies cannot be duplicated), so we need
 // to build these carefully.
 type platformStringsBuilder struct {
-	strs      map[string]platformStringInfo
-	platforms []rule.Platform
+	strs map[string]platformStringInfo
 }
 
 // platformStringInfo contains information about a single string (source,
@@ -306,13 +305,7 @@ func goProtoImportPath(c *config.Config, pkg proto.Package, rel string) string {
 func (t *goTarget) addFile(c *config.Config, er *embedResolver, info fileInfo) {
 	t.cgo = t.cgo || info.isCgo
 	add := getPlatformStringsAddFunction(c, info, nil)
-	// Preserve source and embedded-data declarations for all upstream platforms.
-	// rules_go applies each source's build constraints when compiling it.
-	addSource := add
-	if getGoConfig(c).platforms != nil {
-		addSource = getUnfilteredPlatformStringsAddFunction(c, info, nil)
-	}
-	addSource(&t.sources, info.name)
+	add(&t.sources, info.name)
 	add(&t.imports, info.imports...)
 	if er != nil {
 		for _, embed := range info.embeds {
@@ -321,7 +314,7 @@ func (t *goTarget) addFile(c *config.Config, er *embedResolver, info fileInfo) {
 				log.Print(err)
 				continue
 			}
-			addSource(&t.embedSrcs, embedSrcs...)
+			add(&t.embedSrcs, embedSrcs...)
 		}
 	}
 	for _, cppopts := range info.cppopts {
@@ -378,20 +371,6 @@ func (t *protoTarget) addFile(info fileInfo) {
 // a *platformStringsBuilder under the same set of constraints. This is a
 // performance optimization to avoid evaluating constraints repeatedly.
 func getPlatformStringsAddFunction(c *config.Config, info fileInfo, cgoTags *cgoTagsAndOpts) func(sb *platformStringsBuilder, ss ...string) {
-	add := getUnfilteredPlatformStringsAddFunction(c, info, cgoTags)
-	platforms := getGoConfig(c).platforms
-	isOSSpecific, isArchSpecific := isOSArchSpecific(info, cgoTags)
-	if platforms == nil || (!isOSSpecific && !isArchSpecific) {
-		return add
-	}
-	return func(sb *platformStringsBuilder, ss ...string) {
-		sb.platforms = platforms
-		add(sb, ss...)
-	}
-}
-
-// Keep upstream constraint classification and merging; filter only the result.
-func getUnfilteredPlatformStringsAddFunction(c *config.Config, info fileInfo, cgoTags *cgoTagsAndOpts) func(sb *platformStringsBuilder, ss ...string) {
 	isOSSpecific, isArchSpecific := isOSArchSpecific(info, cgoTags)
 	v := getGoConfig(c).rulesGoVersion
 	constraintPrefix := "@" + getGoConfig(c).rulesGoRepoName + "//go/platform:"
@@ -605,11 +584,15 @@ func (sb *platformStringsBuilder) build() rule.PlatformStrings {
 			sort.Strings(ss)
 		}
 	}
-	if sb.platforms != nil {
+	return ps
+}
+
+func filterPlatforms(ps rule.PlatformStrings, platforms []rule.Platform) rule.PlatformStrings {
+	if platforms != nil {
 		allowedOS := make(map[string]bool)
 		allowedArch := make(map[string]bool)
 		allowedPlatform := make(map[rule.Platform]bool)
-		for _, p := range sb.platforms {
+		for _, p := range platforms {
 			allowedOS[p.OS] = true
 			allowedArch[p.Arch] = true
 			allowedPlatform[p] = true
