@@ -264,3 +264,15 @@ func TestLoadedEntryUsesPublishedReadyState(t *testing.T) {
 		t.Fatalf("unexpected cached entry: %+v", info)
 	}
 }
+
+func BenchmarkConfigureManyFollows(b *testing.B) {
+	file := rule.EmptyFile("BUILD.bazel", "")
+	for i := 0; i < 512; i++ {
+		file.Directives = append(file.Directives, rule.Directive{Key: "follow", Value: fmt.Sprintf("dir%04d", i)})
+	}
+	parent := &walkConfig{}
+	b.ReportAllocs()
+	for b.Loop() {
+		configureForWalk(parent, "", file)
+	}
+}

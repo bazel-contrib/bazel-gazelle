@@ -182,6 +182,7 @@ func (w *walker) populateCache(mode Mode) {
 	if numWorkers < 6 {
 		numWorkers = 6
 	}
+	numWorkers = limitWalkReadWorkers(numWorkers)
 	type task struct {
 		rel          string
 		baseName     string

@@ -16,6 +16,8 @@ type dirFDHandle struct {
 func (h *dirFDHandle) acquire() {}
 func (h *dirFDHandle) release() {}
 
+func limitWalkReadWorkers(workers int) int { return min(workers, 4) }
+
 func canLendWalkDirFD() bool { return false }
 
 func readDirAndBuildFileAt(_ *dirFDHandle, _, dir string, wc *walkConfig, readBuildFilesDir, pkg string, _ bool) ([]fs.DirEntry, *rule.File, *dirFDHandle, error, error) {

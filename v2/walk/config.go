@@ -187,6 +187,7 @@ func configureForWalk(parent *walkConfig, rel string, f *rule.File) *walkConfig 
 	wc := parent.clone()
 	wc.ignore = false
 	var excludes []string
+	followsAdded := false
 
 	if f != nil {
 		for _, d := range f.Directives {
@@ -216,7 +217,7 @@ func configureForWalk(parent *walkConfig, rel string, f *rule.File) *walkConfig 
 					continue
 				}
 				wc.follow = append(wc.follow, path.Join(rel, d.Value))
-				wc.followMatcher = newGlobMatcher(wc.follow)
+				followsAdded = true
 			case "ignore":
 				if d.Value != "" {
 					log.Printf("the ignore directive does not take any arguments. Did you mean to use gazelle:exclude instead? in //%s '# gazelle:ignore %s'", f.Pkg, d.Value)
@@ -226,6 +227,9 @@ func configureForWalk(parent *walkConfig, rel string, f *rule.File) *walkConfig 
 		}
 	}
 
+	if followsAdded {
+		wc.followMatcher = newGlobMatcher(wc.follow)
+	}
 	wc.addExcludes(excludes)
 
 	return wc

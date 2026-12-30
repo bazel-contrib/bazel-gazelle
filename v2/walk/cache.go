@@ -61,7 +61,7 @@ func (c *Cache) GetDirInfo(rel string) (DirInfo, error) {
 		if !entry.done.Load() {
 			<-entry.doneC
 		}
-		if !entry.info.ancestorErr && !entry.info.excludedSelf {
+		if entry.err == nil && !entry.info.ancestorErr && !entry.info.excludedSelf {
 			return entry.info, entry.err
 		}
 	}

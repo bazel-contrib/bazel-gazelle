@@ -5,12 +5,11 @@ package walk
 import (
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"unsafe"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
 )
@@ -58,6 +57,7 @@ func canLendWalkDirFD() bool {
 // background file prefetchers. It closes automatically when refs reaches 0.
 type dirFDHandle struct {
 	fd   int
+	file *os.File
 	refs atomic.Int32
 }
 
@@ -69,18 +69,12 @@ func (h *dirFDHandle) acquire() {
 
 func (h *dirFDHandle) release() {
 	if h != nil && h.refs.Add(-1) == 0 {
-		syscall.Close(h.fd)
+		h.file.Close()
 		openWalkDirFDs.Add(-1)
 	}
 }
 
 var (
-	direntBufPool = sync.Pool{
-		New: func() any {
-			b := make([]byte, 32768)
-			return &b
-		},
-	}
 	buildFileBufPool = sync.Pool{
 		New: func() any {
 			b := make([]byte, 32768)
@@ -89,98 +83,23 @@ var (
 	}
 )
 
-type fastDirEntry struct {
-	name string
-	typ  fs.FileMode
-	dir  string
-}
-
-func (e fastDirEntry) Name() string      { return e.name }
-func (e fastDirEntry) IsDir() bool       { return e.typ.IsDir() }
-func (e fastDirEntry) Type() fs.FileMode { return e.typ }
-func (e fastDirEntry) Info() (fs.FileInfo, error) {
-	return os.Lstat(filepath.Join(e.dir, e.name))
-}
-
-func direntTypeToMode(dtyp uint8, dir, name string) fs.FileMode {
-	switch dtyp {
-	case syscall.DT_REG:
-		return 0
-	case syscall.DT_DIR:
-		return fs.ModeDir
-	case syscall.DT_LNK:
-		return fs.ModeSymlink
-	case syscall.DT_FIFO:
-		return fs.ModeNamedPipe
-	case syscall.DT_SOCK:
-		return fs.ModeSocket
-	case syscall.DT_BLK:
-		return fs.ModeDevice
-	case syscall.DT_CHR:
-		return fs.ModeDevice | fs.ModeCharDevice
-	default:
-		if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil {
-			return fi.Mode().Type()
-		}
-		return 0
+func limitWalkReadWorkers(workers int) int {
+	initWalkFDBudget()
+	var rl syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err != nil || rl.Cur >= 1<<20 {
+		return workers
 	}
+	// Reserve retained parents and foreground/runtime descriptors before opening.
+	available := int(rl.Cur) - int(walkFDBudget) - 16
+	return max(1, min(workers, available/2))
 }
 
-func readDirFD(fd int, dir string) ([]fs.DirEntry, error) {
-	bufPtr := direntBufPool.Get().(*[]byte)
-	buf := *bufPtr
-	defer direntBufPool.Put(bufPtr)
-
-	var entries []fs.DirEntry
-	for {
-		n, err := syscall.ReadDirent(fd, buf)
-		for err == syscall.EINTR {
-			n, err = syscall.ReadDirent(fd, buf)
-		}
-		if err != nil {
-			return nil, &os.PathError{Op: "readdirent", Path: dir, Err: err}
-		}
-		if n <= 0 {
-			break
-		}
-		for pos := 0; pos < n; {
-			d := (*syscall.Dirent)(unsafe.Pointer(&buf[pos]))
-			reclen := int(d.Reclen)
-			if reclen == 0 {
-				break
-			}
-			pos += reclen
-			if d.Ino == 0 {
-				continue
-			}
-			namePtr := (*[256]byte)(unsafe.Pointer(&d.Name[0]))
-			nlen := 0
-			for nlen < len(namePtr) && namePtr[nlen] != 0 {
-				nlen++
-			}
-			if nlen == 1 && namePtr[0] == '.' {
-				continue
-			}
-			if nlen == 2 && namePtr[0] == '.' && namePtr[1] == '.' {
-				continue
-			}
-			name := string(namePtr[:nlen])
-			entries = append(entries, fastDirEntry{
-				name: name,
-				typ:  direntTypeToMode(d.Type, dir, name),
-				dir:  dir,
-			})
-		}
+func readDirFD(file *os.File) ([]fs.DirEntry, error) {
+	entries, err := file.ReadDir(-1)
+	if err != nil {
+		return nil, err
 	}
-	slices.SortFunc(entries, func(a, b fs.DirEntry) int {
-		if a.Name() < b.Name() {
-			return -1
-		}
-		if a.Name() > b.Name() {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return entries, nil
 }
 
@@ -268,14 +187,15 @@ func readDirAndBuildFileAt(parentFD *dirFDHandle, openName, dir string, wc *walk
 	if err != nil {
 		return nil, nil, nil, &os.PathError{Op: "open", Path: dir, Err: err}, nil
 	}
+	dirFile := os.NewFile(uintptr(dfd), dir)
 	closeFD := true
 	defer func() {
 		if closeFD {
-			syscall.Close(dfd)
+			dirFile.Close()
 		}
 	}()
 
-	entries, dirErr := readDirFD(dfd, dir)
+	entries, dirErr := readDirFD(dirFile)
 	var buildName string
 	for _, name := range wc.validBuildFileNames {
 		for _, ent := range entries {
@@ -303,7 +223,7 @@ func readDirAndBuildFileAt(parentFD *dirFDHandle, openName, dir string, wc *walk
 	if keepFD && dirErr == nil {
 		initWalkFDBudget()
 		if openWalkDirFDs.Add(1) <= walkFDBudget {
-			h := &dirFDHandle{fd: dfd}
+			h := &dirFDHandle{fd: dfd, file: dirFile}
 			h.refs.Store(1)
 			closeFD = false
 			return entries, bf, h, dirErr, bfErr
