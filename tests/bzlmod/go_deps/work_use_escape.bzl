@@ -29,7 +29,7 @@ TEST = r"""
   "want": {
     "main": {
       "fail": [
-        "in @@root//:go.work, use directive '../sibling' points outside the Bazel module, which is not supported."
+        "in @@//:go.work, use directive '../sibling' points outside the Bazel module, which is not supported."
       ]
     }
   }

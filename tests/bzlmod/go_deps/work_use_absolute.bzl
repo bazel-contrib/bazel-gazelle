@@ -29,7 +29,7 @@ TEST = r"""
   "want": {
     "main": {
       "fail": [
-        "in @@root//:go.work, use directive '/abs/path/to/mod' is an absolute path, which is not supported."
+        "in @@//:go.work, use directive '/abs/path/to/mod' is an absolute path, which is not supported."
       ]
     }
   }

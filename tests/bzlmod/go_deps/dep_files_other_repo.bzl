@@ -16,7 +16,7 @@ TEST = r"""
       "tags": {
         "from_file": [
           {
-            "go_mod": "@@upstream//:go.mod"
+            "go_mod": "@upstream//:go.mod"
           }
         ]
       }

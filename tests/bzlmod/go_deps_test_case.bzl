@@ -71,13 +71,10 @@ def parse_go_deps_test_case(s):
             to all fields after decoding.
     """
     d = json.decode(s)
-
-    # Bazel gives the main repo an empty name.
     root_name = d["modules"][0]["name"]
-    d = json.decode(s.replace("@@{}//".format(root_name), "@@//"))
     return struct(
         name = d["name"],
-        modules = [_parse_module(m) for m in d["modules"]],
+        modules = [_parse_module(m, root_name) for m in d["modules"]],
         files = d.get("files", {}),
         downloads = {
             url: _parse_download_entry(entry)
@@ -109,22 +106,22 @@ def _parse_want(d):
         fail = d.get("fail", []),
     )
 
-def _parse_module(d):
+def _parse_module(d, root_name):
     return struct(
         name = d["name"],
         is_root = d.get("is_root", False),
         no_go_deps_usage = d.get("no_go_deps_usage", False),
         version = d.get("version", ""),
-        tags = _parse_tags(d.get("tags", {})),
-        tags_dev = _parse_tags(d.get("tags_dev", {})),
-        tags_isolate = _parse_tags(d.get("tags_isolate", {})),
+        tags = _parse_tags(d.get("tags", {}), root_name),
+        tags_dev = _parse_tags(d.get("tags_dev", {}), root_name),
+        tags_isolate = _parse_tags(d.get("tags_isolate", {}), root_name),
     )
 
-def _parse_tags(d):
+def _parse_tags(d, root_name):
     return struct(
         archive_override = [_parse_archive_override_tag(t) for t in d.get("archive_override", [])],
         config = [_parse_config_tag(t) for t in d.get("config", [])],
-        from_file = [_parse_from_file_tag(t) for t in d.get("from_file", [])],
+        from_file = [_parse_from_file_tag(t, root_name) for t in d.get("from_file", [])],
         gazelle_override = [_parse_gazelle_override_tag(t) for t in d.get("gazelle_override", [])],
         gazelle_default_attributes = [_parse_gazelle_default_attributes_tag(t) for t in d.get("gazelle_default_attributes", [])],
         module = [_parse_module_tag(t) for t in d.get("module", [])],
@@ -162,14 +159,20 @@ def _parse_config_tag(d):
         "version_selection": "slow_correct",
     })
 
-def _parse_from_file_tag(d):
+def _parse_label(label, root_name):
+    # Bazel gives the main repo an empty name.
+    repo, _, target = label.partition("//")
+    name = repo.lstrip("@")
+    return Label("@@{}//{}".format("" if name == root_name else name, target))
+
+def _parse_from_file_tag(d, root_name):
     d = dict(d)
     go_mod = d.get("go_mod")
     go_work = d.get("go_work")
     if type(go_mod) == "string":
-        d["go_mod"] = Label(go_mod)
+        d["go_mod"] = _parse_label(go_mod, root_name)
     if type(go_work) == "string":
-        d["go_work"] = Label(go_work)
+        d["go_work"] = _parse_label(go_work, root_name)
     return _apply_tag_defaults(d, {
         "go_mod": None,
         "go_work": None,
