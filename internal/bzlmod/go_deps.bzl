@@ -35,7 +35,7 @@ load(
     "required_mod_file",
 )
 load(":semver.bzl", "semver")
-load(":utils.bzl", "drop_nones", "extension_metadata", "get_directive_value")
+load(":utils.bzl", "drop_nones", "extension_metadata", "get_directive_value", "module_name_from_repo_name")
 
 visibility([
     "//",
@@ -336,10 +336,10 @@ def go_deps_impl(module_ctx):
             m.importpath: _repo_name_for_config(m)
             for m in go_modules.values()
         },
-        module_names = {
-            _repo_name_for_config(info): info.bazel_dep_name
+        module_names = drop_nones({
+            _repo_name_for_config(info): info.bazel_dep_name if info.is_declared_by_owner else None
             for info in bazel_go_modules.values()
-        },
+        }),
         prefix_dirs = {
             info.importpath: info.go_mod_label.package
             for info in bazel_go_modules.values()
@@ -467,6 +467,7 @@ def _bazel_go_mod_info(
         repo_name,
         bazel_dep_name,
         bazel_dep_version,
+        is_declared_by_owner,
         is_root,
         from_go_work,
         tool_importpaths):
@@ -481,7 +482,9 @@ def _bazel_go_mod_info(
             this is the canonical name (like "gazelle+").
         bazel_dep_name: the name of the Bazel module (not the apparent name).
         bazel_dep_version: the version of the Bazel module (lacking a 'v'
-            prefix, like Go modules have).
+            prefix, like Go modules have). Empty if unknown.
+        is_declared_by_owner: False if the go.mod file is in the repo of a
+            Bazel module other than the one with the go_deps tag.
         is_root: True for the root module OR for a module loading an isolated
             instance of go_deps.
         from_go_work: True if this go.mod was registered via
@@ -499,6 +502,7 @@ def _bazel_go_mod_info(
         repo_name = repo_name,
         bazel_dep_name = bazel_dep_name,
         bazel_dep_version = bazel_dep_version,
+        is_declared_by_owner = is_declared_by_owner,
         is_root = is_root,
         from_go_work = from_go_work,
         tool_importpaths = tool_importpaths,
@@ -990,12 +994,17 @@ To correct this:
             else:
                 tool_importpaths = []
             acts_as_root = _module_acts_as_root(module_ctx, module)
+
+            # The sources for a go.mod file in an extension repo may be in this module.
+            owner_name = module_name_from_repo_name(go_mod_label.repo_name) or module.name
+            is_declared_by_owner = owner_name == module.name
             info = _bazel_go_mod_info(
                 importpath = go_mod.module.path,
                 go_mod_label = go_mod_label,
                 repo_name = go_mod_label.repo_name,
-                bazel_dep_name = module.name,
-                bazel_dep_version = module.version,
+                bazel_dep_name = owner_name,
+                bazel_dep_version = module.version if is_declared_by_owner else "",
+                is_declared_by_owner = is_declared_by_owner,
                 is_root = acts_as_root,
                 from_go_work = from_go_work,
                 tool_importpaths = tool_importpaths,
@@ -1832,7 +1841,7 @@ Version conflict found for Go module {importpath}:
 To replace the content of a Bazel module, use local_path_override.
 """.format(
                     importpath = tag.path,
-                    bazel_dep_version = bazel_go_modules[tag.path].bazel_dep_version,
+                    bazel_dep_version = bazel_go_modules[tag.path].bazel_dep_version or "unknown",
                     local_path = tag.local_path,
                 ))
                 continue
