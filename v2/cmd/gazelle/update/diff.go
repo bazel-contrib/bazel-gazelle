@@ -28,6 +28,10 @@ import (
 )
 
 func diffFile(c *config.Config, f *rule.File) error {
+	return diffFileWithContent(c, f, f.Format())
+}
+
+func diffFileWithContent(c *config.Config, f *rule.File, newContent []byte) error {
 	rel, err := filepath.Rel(c.RepoRoot, f.Path)
 	if err != nil {
 		return fmt.Errorf("error getting old path for file %q: %v", f.Path, err)
@@ -45,7 +49,6 @@ func diffFile(c *config.Config, f *rule.File) error {
 		ToDate:   date,
 	}
 
-	newContent := f.Format()
 	if bytes.Equal(newContent, f.Content) {
 		// No change.
 		return nil

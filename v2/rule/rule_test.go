@@ -889,3 +889,49 @@ func TestAttributeBool(t *testing.T) {
 		})
 	}
 }
+
+func TestFileMutationTracking(t *testing.T) {
+	for _, action := range []string{"attribute", "insert", "delete", "direct"} {
+		t.Run(action, func(t *testing.T) {
+			f, err := LoadData("BUILD.bazel", "", []byte("filegroup(name = \"target\")\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.IsModified() {
+				t.Fatal("loaded file is modified")
+			}
+			switch action {
+			case "attribute":
+				f.Rules[0].SetAttr("srcs", []string{"new.txt"})
+			case "insert":
+				NewRule("filegroup", "new").Insert(f)
+			case "delete":
+				f.Rules[0].Delete()
+			case "direct":
+				f.MarkModified()
+			}
+			if !f.IsModified() {
+				t.Fatal("mutation was not detected")
+			}
+			f.Sync()
+			if !f.IsModified() {
+				t.Fatal("Sync cleared mutation tracking")
+			}
+		})
+	}
+}
+
+func TestScalarMergeStillNormalizesEscapedTokens(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte(`custom(name = "target", value = "\x61")`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated := NewRule("custom", "target")
+	generated.SetAttr("value", "a")
+	if err := MergeRules(generated, f.Rules[0], map[string]bool{"value": true}, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(f.Format()); strings.Contains(got, `\x61`) {
+		t.Fatalf("escaped token was retained: %s", got)
+	}
+}

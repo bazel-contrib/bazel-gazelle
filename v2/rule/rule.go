@@ -77,14 +77,44 @@ type File struct {
 	// is modified outside of Rule methods, Content must be manually updated in
 	// order to keep it in sync.
 	Content []byte
+
+	// modified reports whether Sync, SyncMacroFile, or SortMacro has applied
+	// any AST mutation since the file was loaded.
+	modified bool
+}
+
+// IsModified reports whether this file has been mutated via File/Rule/Load
+// methods since it was loaded from disk.
+func (f *File) IsModified() bool {
+	if f.modified {
+		return true
+	}
+	for _, s := range f.Loads {
+		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
+			return true
+		}
+	}
+	for _, s := range f.Rules {
+		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
+			return true
+		}
+	}
+	return false
+}
+
+// MarkModified marks this file as modified so callers that skip formatting
+// unchanged files know it must be reformatted.
+func (f *File) MarkModified() {
+	f.modified = true
 }
 
 // EmptyFile creates a File wrapped around an empty syntax tree.
 func EmptyFile(path, pkg string) *File {
 	return &File{
-		File: &bzl.File{Path: path, Type: bzl.TypeBuild},
-		Path: path,
-		Pkg:  pkg,
+		File:     &bzl.File{Path: path, Type: bzl.TypeBuild},
+		Path:     path,
+		Pkg:      pkg,
+		modified: true,
 	}
 }
 
@@ -283,6 +313,7 @@ func MatchBuildFileName(dir string, names []string, files []os.FileInfo) string 
 // SyncMacroFile syncs the file's syntax tree with another file's. This is
 // useful for keeping multiple macro definitions from the same .bzl file in sync.
 func (f *File) SyncMacroFile(from *File) {
+	f.modified = true
 	fromFunc := *from.function.stmt
 	_, _, toFunc := scanExprs(from.function.stmt.Name, f.File.Stmt)
 	if toFunc != nil {
@@ -304,11 +335,33 @@ func (f *File) MacroName() string {
 // Sync writes all changes back to the wrapped syntax tree. This should be
 // called after editing operations, before reading the syntax tree again.
 func (f *File) Sync() {
+	structuralChange := false
+	for _, s := range f.Loads {
+		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
+			f.modified = true
+		}
+		s.sync()
+		if s.deleted || s.inserted {
+			structuralChange = true
+		}
+	}
+	for _, s := range f.Rules {
+		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
+			f.modified = true
+		}
+		s.sync()
+		if s.deleted || s.inserted {
+			structuralChange = true
+		}
+	}
+	if !structuralChange {
+		return
+	}
+
 	var loadInserts, loadDeletes, loadStmts []*stmt
 	var r, w int
 	for r, w = 0, 0; r < len(f.Loads); r++ {
 		s := f.Loads[r]
-		s.sync()
 		if s.deleted {
 			loadDeletes = append(loadDeletes, &s.stmt)
 			continue
@@ -326,7 +379,6 @@ func (f *File) Sync() {
 	var ruleInserts, ruleDeletes, ruleStmts []*stmt
 	for r, w = 0, 0; r < len(f.Rules); r++ {
 		s := f.Rules[r]
-		s.sync()
 		if s.deleted {
 			ruleDeletes = append(ruleDeletes, &s.stmt)
 			continue
@@ -436,6 +488,7 @@ func (f *File) Format() []byte {
 // This method calls Sync internally.
 func (f *File) SortMacro() {
 	f.Sync()
+	f.modified = true
 
 	if f.function == nil {
 		panic(fmt.Sprintf("%s: not loaded as macro file", f.Path))
@@ -698,6 +751,25 @@ func (l *Load) Remove(sym string) {
 	}
 }
 
+// ForEachSymbol calls fn for each local symbol name in this load statement
+// without allocating or sorting a slice.
+func (l *Load) ForEachSymbol(fn func(sym string)) {
+	for sym := range l.symbols {
+		fn(sym)
+	}
+}
+
+// RemoveUnusedKnown deletes any loaded symbol present in knownSymbols that is
+// absent from used, without allocating a temporary slice.
+func (l *Load) RemoveUnusedKnown(knownSymbols map[string]string, used map[string]bool) {
+	for sym := range l.symbols {
+		if knownSymbols[sym] != "" && !used[sym] {
+			delete(l.symbols, sym)
+			l.updated = true
+		}
+	}
+}
+
 // IsEmpty returns whether this statement loads any symbols.
 func (l *Load) IsEmpty() bool {
 	return len(l.symbols) == 0
@@ -766,6 +838,8 @@ type attrValue struct {
 	val interface{}
 }
 
+var defaultSortedAttrs = []string{"deps", "srcs"}[:2:2]
+
 // NewRule creates a new, empty rule with the given kind and name.
 func NewRule(kind, name string) *Rule {
 	kindIdent := createDotExpr(kind)
@@ -775,8 +849,7 @@ func NewRule(kind, name string) *Rule {
 		stmt:        stmt{expr: call},
 		kind:        kind,
 		attrs:       map[string]attrValue{},
-		private:     map[string]interface{}{},
-		sortedAttrs: []string{"deps", "srcs"},
+		sortedAttrs: defaultSortedAttrs,
 	}
 	if name != "" {
 		nameAttr := attrValue{
@@ -810,29 +883,24 @@ func NewRule(kind, name string) *Rule {
 //	    }
 //	}
 func createDotExpr(kind string) bzl.Expr {
-	var expr bzl.Expr
+	if strings.IndexByte(kind, '.') < 0 {
+		return &bzl.Ident{Name: kind}
+	}
 	parts := strings.Split(kind, ".")
+	// last `parts` element is the main bzl.DotExpr
+	dotExpr := &bzl.DotExpr{Name: parts[len(parts)-1]}
 
-	if len(parts) > 1 {
-		// last `parts` element is the main bzl.DotExpr
-		var dotExpr *bzl.DotExpr = &bzl.DotExpr{Name: parts[len(parts)-1]}
+	_pDot := dotExpr
 
-		_pDot := dotExpr
-
-		for idx := len(parts) - 2; idx > 0; idx-- {
-			d := &bzl.DotExpr{Name: parts[idx]}
-			_pDot.X = d
-			_pDot = d
-		}
-
-		// first `parts` element is the identifier
-		_pDot.X = &bzl.Ident{Name: parts[0]}
-		expr = dotExpr
-	} else {
-		expr = &bzl.Ident{Name: kind}
+	for idx := len(parts) - 2; idx > 0; idx-- {
+		d := &bzl.DotExpr{Name: parts[idx]}
+		_pDot.X = d
+		_pDot = d
 	}
 
-	return expr
+	// first `parts` element is the identifier
+	_pDot.X = &bzl.Ident{Name: parts[0]}
+	return dotExpr
 }
 
 func isNestedDotOrIdent(expr bzl.Expr) bool {
@@ -875,10 +943,9 @@ func ruleFromExpr(index int, expr bzl.Expr) *Rule {
 			expr:     call,
 			comments: commentsFromExpr(expr),
 		},
-		kind:    bzl.FormatString(kind),
-		args:    args,
-		attrs:   attrs,
-		private: map[string]interface{}{},
+		kind:  bzl.FormatString(kind),
+		args:  args,
+		attrs: attrs,
 	}
 }
 
@@ -896,6 +963,9 @@ func (r *Rule) Kind() string {
 
 // SetKind changes the kind of rule this is.
 func (r *Rule) SetKind(kind string) {
+	if r.kind == kind {
+		return
+	}
 	r.kind = kind
 	r.updated = true
 }
@@ -1030,6 +1100,9 @@ func (r *Rule) PrivateAttr(key string) interface{} {
 // is not converted to a build syntax tree and will not be written to a build
 // file.
 func (r *Rule) SetPrivateAttr(key string, value interface{}) {
+	if r.private == nil {
+		r.private = make(map[string]interface{}, 2)
+	}
 	r.private[key] = value
 }
 
@@ -1161,9 +1234,14 @@ func isKeepComment(c bzl.Comment) bool {
 // ShouldKeep returns whether e is marked with a "# keep" comment. Kept
 // expressions should not be removed or modified.
 func ShouldKeep(e bzl.Expr) bool {
-	for _, c := range append(e.Comment().Before, e.Comment().Suffix...) {
-		isKeep := isKeepComment(c)
-		if isKeep {
+	com := e.Comment()
+	for _, c := range com.Before {
+		if isKeepComment(c) {
+			return true
+		}
+	}
+	for _, c := range com.Suffix {
+		if isKeepComment(c) {
 			return true
 		}
 	}
