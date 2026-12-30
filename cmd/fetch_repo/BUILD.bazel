@@ -4,6 +4,8 @@ go_library(
     name = "fetch_repo_lib",
     srcs = [
         "clean.go",
+        "clone_file_darwin.go",
+        "clone_file_other.go",
         "copy_tree.go",
         "errorscompat.go",
         "go_mod_download.go",
@@ -13,7 +15,15 @@ go_library(
     ],
     importpath = "github.com/bazelbuild/bazel-gazelle/cmd/fetch_repo",
     visibility = ["//visibility:private"],
-    deps = ["@org_golang_x_tools_go_vcs//:vcs"],
+    deps = ["@org_golang_x_tools_go_vcs//:vcs"] + select({
+        "@io_bazel_rules_go//go/platform:darwin": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@io_bazel_rules_go//go/platform:ios": [
+            "@org_golang_x_sys//unix",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 go_binary(
@@ -35,6 +45,8 @@ filegroup(
     srcs = [
         "BUILD.bazel",
         "clean.go",
+        "clone_file_darwin.go",
+        "clone_file_other.go",
         "copy_tree.go",
         "copy_tree_test.go",
         "errorscompat.go",

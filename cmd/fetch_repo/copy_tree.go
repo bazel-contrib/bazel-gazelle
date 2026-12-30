@@ -47,22 +47,33 @@ func copyTree(destRoot, srcRoot string) error {
 				return err
 			}
 		case info.Mode().IsRegular():
-			r, err := os.Open(src)
-			if err != nil {
-				return err
-			}
-			defer r.Close()
-			w, err := os.Create(dest)
-			if err != nil {
-				return err
-			}
-			defer func() {
-				if cerr := w.Close(); err == nil && cerr != nil {
-					err = cerr
-				}
-			}()
-			_, err = io.Copy(w, r)
+			err = copyFile(dest, src, info.Mode())
 		}
 		return err
 	})
+}
+
+var cloneFile = platformCloneFile
+
+func copyFile(dest, src string, mode os.FileMode) (err error) {
+	if cloneFile(src, dest) == nil {
+		// Clones keep the source mode, and the module cache is read-only.
+		return os.Chmod(dest, mode.Perm()|0o200)
+	}
+	r, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	w, err := os.Create(dest)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := w.Close(); err == nil && cerr != nil {
+			err = cerr
+		}
+	}()
+	_, err = io.Copy(w, r)
+	return err
 }

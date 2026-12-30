@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -227,7 +229,91 @@ func TestCopyTreeEmptyDirectory(t *testing.T) {
 	}
 }
 
+func TestCopyTreeClonesRegularFiles(t *testing.T) {
+	srcDir := t.TempDir()
+	destDir := t.TempDir()
+	setupTestTree(t, srcDir)
+
+	var cloned []string
+	stubCloneFile(t, func(src, dest string) error {
+		rel, err := filepath.Rel(srcDir, src)
+		if err != nil {
+			return err
+		}
+		cloned = append(cloned, filepath.ToSlash(rel))
+		content, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dest, content, 0o444)
+	})
+
+	if err := copyTree(destDir, srcDir); err != nil {
+		t.Fatalf("copyTree failed: %v", err)
+	}
+
+	verifyTestTree(t, srcDir, destDir)
+	expected := []string{"root.txt", "subdir/deep/file.txt", "subdir/sub.txt"}
+	if !reflect.DeepEqual(cloned, expected) {
+		t.Errorf("Cloned files mismatch. Expected %q, got %q", expected, cloned)
+	}
+	for _, rel := range expected {
+		assertOwnerWritable(t, filepath.Join(destDir, rel))
+	}
+}
+
+func TestCopyTreeFallsBackToCopyWhenCloneFails(t *testing.T) {
+	srcDir := t.TempDir()
+	destDir := t.TempDir()
+	setupTestTree(t, srcDir)
+
+	stubCloneFile(t, func(src, dest string) error {
+		return errors.New("clone failed")
+	})
+
+	if err := copyTree(destDir, srcDir); err != nil {
+		t.Fatalf("copyTree failed: %v", err)
+	}
+
+	verifyTestTree(t, srcDir, destDir)
+}
+
+func TestCopyTreeReadOnlySource(t *testing.T) {
+	srcDir := t.TempDir()
+	destDir := t.TempDir()
+
+	err := os.WriteFile(filepath.Join(srcDir, "readonly.txt"), []byte("read only"), 0o444)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyTree(destDir, srcDir); err != nil {
+		t.Fatalf("copyTree failed: %v", err)
+	}
+
+	verifyTestTree(t, srcDir, destDir)
+	assertOwnerWritable(t, filepath.Join(destDir, "readonly.txt"))
+}
+
 // Helper functions
+
+func stubCloneFile(t *testing.T, stub func(src, dest string) error) {
+	t.Helper()
+	original := cloneFile
+	cloneFile = stub
+	t.Cleanup(func() { cloneFile = original })
+}
+
+func assertOwnerWritable(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o200 == 0 {
+		t.Errorf("%s is not owner-writable: %v", path, info.Mode())
+	}
+}
 
 func setupTestTree(t *testing.T, rootDir string) {
 	// Create files
