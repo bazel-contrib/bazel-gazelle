@@ -1135,3 +1135,22 @@ func TestSyncMatchesDuplicateOccurrencesAfterDirectEdits(t *testing.T) {
 		t.Fatalf("deleted the moved occurrence instead of the original: %s", got)
 	}
 }
+
+func TestSyncPreservesInsertedOccurrenceOrderAfterFormatting(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte(`package(default_visibility = ["//visibility:public"])
+load("//:assets.bzl", "COMMON")
+FILES = COMMON + ["guide.md"]
+filegroup(name = "docs", srcs = FILES)
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := f.Rules[1]
+	staged := ScanAST(f.Pkg, f.File).Rules[1]
+	staged.InsertAt(f, 2)
+	f.Format()
+	f.Sync()
+	if original.Index() != 4 || staged.Index() != 2 {
+		t.Fatalf("duplicate occurrence indices swapped: original = %d, staged = %d", original.Index(), staged.Index())
+	}
+}

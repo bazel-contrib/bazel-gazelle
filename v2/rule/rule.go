@@ -450,8 +450,9 @@ func stmtIndexMatches(s *stmt, statements []bzl.Expr) bool {
 	return s.inserted || (s.index >= 0 && s.index < len(statements) && statements[s.index] == s.expr)
 }
 
-// Shared AST nodes must match wrapper occurrences in scan order.
+// Shared AST nodes must match wrapper occurrences in source order.
 func refreshStmtIndexes(wrappers []*stmt, statements []bzl.Expr) {
+	sort.Stable(byIndex(wrappers))
 	byExpr := make(map[bzl.Expr][]*stmt, len(wrappers))
 	for _, s := range wrappers {
 		if !s.inserted {
