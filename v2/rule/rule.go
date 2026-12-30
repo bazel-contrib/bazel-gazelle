@@ -339,30 +339,26 @@ func (f *File) MacroName() string {
 func (f *File) Sync() {
 	structuralChange := f.function != nil && !f.function.inserted
 	if f.syntaxModified {
-		indexes := make(map[bzl.Expr]int, len(f.File.Stmt))
-		for i, expr := range f.File.Stmt {
-			indexes[expr] = i
-		}
-		for _, load := range f.Loads {
-			if i, ok := indexes[load.expr]; ok && !load.inserted {
-				load.index = i
-			}
-		}
-		if f.function != nil {
-			clear(indexes)
-			for i, expr := range f.function.stmt.Body {
-				indexes[expr] = i
-			}
-		}
-		for _, r := range f.Rules {
-			if i, ok := indexes[r.expr]; ok && !r.inserted {
-				r.index = i
-			}
-		}
 		f.syntaxModified = false
 		structuralChange = true
 	}
+	var loadIndexes, ruleIndexes map[bzl.Expr]int
+	refreshIndex := func(s *stmt, statements []bzl.Expr, indexes *map[bzl.Expr]int) {
+		if s.inserted || (s.index >= 0 && s.index < len(statements) && statements[s.index] == s.expr) {
+			return
+		}
+		if *indexes == nil {
+			*indexes = make(map[bzl.Expr]int, len(statements))
+			for i, expr := range statements {
+				(*indexes)[expr] = i
+			}
+		}
+		if i, ok := (*indexes)[s.expr]; ok {
+			s.index = i
+		}
+	}
 	for _, s := range f.Loads {
+		refreshIndex(&s.stmt, f.File.Stmt, &loadIndexes)
 		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
 			f.modified = true
 		}
@@ -371,7 +367,14 @@ func (f *File) Sync() {
 			structuralChange = true
 		}
 	}
+	ruleStatements := f.File.Stmt
+	if f.function != nil {
+		ruleStatements = f.function.stmt.Body
+	} else {
+		ruleIndexes = loadIndexes
+	}
 	for _, s := range f.Rules {
+		refreshIndex(&s.stmt, ruleStatements, &ruleIndexes)
 		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
 			f.modified = true
 		}
