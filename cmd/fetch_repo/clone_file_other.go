@@ -1,3 +1,5 @@
+//go:build !darwin
+
 /* Copyright 2026 The Bazel Authors. All rights reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,12 +15,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-//go:build !darwin
-
 package main
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
-func platformCloneFile(src, dest string) error {
+func platformCloneFile(src, dest string, info os.FileInfo) error {
 	return errors.ErrUnsupported
 }

@@ -40,6 +40,11 @@ func fetchModule(dest, importpath, version, sum string) error {
 		w.Close()
 		return fmt.Errorf("error writing temporary go.mod: %v", err)
 	}
+	info, err := w.Stat()
+	if err != nil {
+		w.Close()
+		return fmt.Errorf("error stating temporary go.mod: %v", err)
+	}
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("error closing temporary go.mod: %v", err)
 	}
@@ -59,7 +64,7 @@ func fetchModule(dest, importpath, version, sum string) error {
 	}
 
 	// Copy the module to the destination.
-	if err := copyTree(dest, dl.Dir); err != nil {
+	if err := copyTreeWithMode(dest, dl.Dir, info.Mode().Perm()); err != nil {
 		return fmt.Errorf("failed copying repo: %w", err)
 	}
 

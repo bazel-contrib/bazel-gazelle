@@ -15,8 +15,16 @@ limitations under the License.
 
 package main
 
-import "golang.org/x/sys/unix"
+import (
+	"errors"
+	"golang.org/x/sys/unix"
+	"os"
+	"syscall"
+)
 
-func platformCloneFile(src, dest string) error {
+func platformCloneFile(src, dest string, info os.FileInfo) error {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Flags&(unix.UF_IMMUTABLE|unix.SF_IMMUTABLE|unix.UF_APPEND|unix.SF_APPEND) != 0 {
+		return errors.ErrUnsupported
+	}
 	return unix.Clonefile(src, dest, 0)
 }

@@ -15,7 +15,9 @@ go_library(
     ],
     importpath = "github.com/bazelbuild/bazel-gazelle/cmd/fetch_repo",
     visibility = ["//visibility:private"],
-    deps = ["@org_golang_x_tools_go_vcs//:vcs"] + select({
+    deps = [
+        "@org_golang_x_tools_go_vcs//:vcs",
+    ] + select({
         "@io_bazel_rules_go//go/platform:darwin": [
             "@org_golang_x_sys//unix",
         ],
@@ -46,6 +48,7 @@ filegroup(
         "BUILD.bazel",
         "clean.go",
         "clone_file_darwin.go",
+        "clone_file_darwin_test.go",
         "clone_file_other.go",
         "copy_tree.go",
         "copy_tree_test.go",
@@ -62,9 +65,20 @@ filegroup(
 go_test(
     name = "fetch_repo_test",
     srcs = [
+        "clone_file_darwin_test.go",
         "copy_tree_test.go",
         "main_test.go",
     ],
     embed = [":fetch_repo_lib"],
-    deps = ["@org_golang_x_tools_go_vcs//:vcs"],
+    deps = [
+        "@org_golang_x_tools_go_vcs//:vcs",
+    ] + select({
+        "@io_bazel_rules_go//go/platform:darwin": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@io_bazel_rules_go//go/platform:ios": [
+            "@org_golang_x_sys//unix",
+        ],
+        "//conditions:default": [],
+    }),
 )

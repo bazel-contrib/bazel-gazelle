@@ -235,7 +235,7 @@ func TestCopyTreeClonesRegularFiles(t *testing.T) {
 	setupTestTree(t, srcDir)
 
 	var cloned []string
-	stubCloneFile(t, func(src, dest string) error {
+	stubCloneFile(t, func(src, dest string, info os.FileInfo) error {
 		rel, err := filepath.Rel(srcDir, src)
 		if err != nil {
 			return err
@@ -248,7 +248,7 @@ func TestCopyTreeClonesRegularFiles(t *testing.T) {
 		return os.WriteFile(dest, content, 0o444)
 	})
 
-	if err := copyTree(destDir, srcDir); err != nil {
+	if err := copyTreeWithMode(destDir, srcDir, 0o640); err != nil {
 		t.Fatalf("copyTree failed: %v", err)
 	}
 
@@ -258,7 +258,13 @@ func TestCopyTreeClonesRegularFiles(t *testing.T) {
 		t.Errorf("Cloned files mismatch. Expected %q, got %q", expected, cloned)
 	}
 	for _, rel := range expected {
-		assertOwnerWritable(t, filepath.Join(destDir, rel))
+		info, err := os.Stat(filepath.Join(destDir, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o640 {
+			t.Errorf("mode = %o, want 640", info.Mode().Perm())
+		}
 	}
 }
 
@@ -267,11 +273,11 @@ func TestCopyTreeFallsBackToCopyWhenCloneFails(t *testing.T) {
 	destDir := t.TempDir()
 	setupTestTree(t, srcDir)
 
-	stubCloneFile(t, func(src, dest string) error {
+	stubCloneFile(t, func(src, dest string, info os.FileInfo) error {
 		return errors.New("clone failed")
 	})
 
-	if err := copyTree(destDir, srcDir); err != nil {
+	if err := copyTreeWithMode(destDir, srcDir, 0o640); err != nil {
 		t.Fatalf("copyTree failed: %v", err)
 	}
 
@@ -297,7 +303,7 @@ func TestCopyTreeReadOnlySource(t *testing.T) {
 
 // Helper functions
 
-func stubCloneFile(t *testing.T, stub func(src, dest string) error) {
+func stubCloneFile(t *testing.T, stub func(src, dest string, info os.FileInfo) error) {
 	t.Helper()
 	original := cloneFile
 	cloneFile = stub
@@ -398,4 +404,17 @@ func verifyTestTree(t *testing.T, srcDir, destDir string) {
 	if err != nil {
 		t.Errorf("Error verifying test tree: %v", err)
 	}
+}
+
+func TestCopyTreeLocalPathsDoNotClone(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	setupTestTree(t, src)
+	stubCloneFile(t, func(src, dest string, info os.FileInfo) error {
+		t.Fatal("local path attempted cloning")
+		return nil
+	})
+	if err := copyTree(dest, src); err != nil {
+		t.Fatal(err)
+	}
+	verifyTestTree(t, src, dest)
 }
