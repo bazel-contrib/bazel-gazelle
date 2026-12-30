@@ -119,7 +119,7 @@ Authorization: Bearer RANDOM-TOKEN
 # We can't disable timeouts on Bazel, but we can set them to large values.
 _GO_REPOSITORY_TIMEOUT = 86400
 
-def _go_repository_impl(ctx):
+def _go_repository_impl(ctx):  # type: (repository_ctx) -> Any
     # TODO(#549): vcs repositories are not cached and still need to be fetched.
     # Download the repository or module.
     fetch_repo_args = None
@@ -398,6 +398,9 @@ repo(
             # Watch each corresponding go_repository_config file so Bazel only
             # reevaluates this go_repository when a relevant record changes.
             for importpath in ctx.read(config_inputs).splitlines():
+                if importpath == "*":
+                    ctx.watch(repo_config)
+                    break
                 config_input = repo_config.dirname.get_child(repository_config_input_path(importpath))
                 for _ in range(importpath.count("/")):
                     if config_input.exists:

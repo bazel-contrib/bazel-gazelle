@@ -1,7 +1,7 @@
 """Unit tests for //internal:env.bzl"""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//internal:env.bzl", "compute_env", "host_network_env", "host_vcs_env", "resolve_go_env")
+load("//internal:env.bzl", "compute_env", "host_network_env", "host_vcs_env", "resolve_go_env", "write_go_env_file")
 
 # Settings reported by the mocked 'go env', as the go command computes them
 # from the host environment and 'go env -w'.
@@ -25,7 +25,7 @@ _ENVIRON = {
     "SSL_CERT_FILE": "/etc/ssl/ca.pem",
 }
 
-def _mock_ctx(environ, go_env, os_name = "linux", sdk_allowed = True):
+def _mock_ctx(environ, go_env, os_name = "linux", sdk_allowed = True, files = {}, getenv_calls = None):  # type: (dict[str, str], dict[str, str], str, bool, dict[str, str], list[str] | None) -> struct
     """Mocks the parts of repository_ctx that compute_env and resolve_go_env use.
 
     Args:
@@ -39,7 +39,7 @@ def _mock_ctx(environ, go_env, os_name = "linux", sdk_allowed = True):
         a struct that can be passed to compute_env or resolve_go_env.
     """
 
-    def execute(arguments, environment = {}, **_kwargs):
+    def execute(arguments, environment = {}, **_kwargs):  # type: (list[str], dict[str, str], **Any) -> struct
         if not sdk_allowed:
             fail("unexpected command without the Go SDK: {}".format(arguments))
         if arguments[1:3] != ["env", "-json"]:
@@ -54,22 +54,31 @@ def _mock_ctx(environ, go_env, os_name = "linux", sdk_allowed = True):
             stderr = "",
         )
 
-    def path(label):
+    def path(label):  # type: (Any) -> struct
+        value = str(label)
+        if value.startswith("/") or ":/" in value:
+            return struct(_name = value, exists = value in files, dirname = struct(_name = value.rpartition("/")[0]))
         if str(label).endswith("go.env"):
             return struct(_name = "/cache/go.env", dirname = struct(_name = "/cache"))
         if not sdk_allowed:
             fail("unexpected path in the Go SDK: {}".format(label))
         return struct(_name = "/sdk/ROOT", dirname = struct(_name = "/sdk"))
 
+    def getenv(name, default = None):  # type: (str, str | None) -> str | None
+        if getenv_calls != None:
+            getenv_calls.append(name)
+        return environ.get(name, default)
+
     return struct(
         os = struct(name = os_name, environ = environ),
-        getenv = lambda name, default = None: environ.get(name, default),
+        getenv = getenv,
         execute = execute,
         path = path,
         watch = lambda _path: None,
+        read = lambda path, watch = "auto": files[path._name],
     )
 
-def _compute_env_test_impl(ctx):
+def _compute_env_test_impl(ctx):  # type: (ctx) -> list
     env = unittest.begin(ctx)
 
     # Without a host cache, compute_env neither resolves the Go SDK nor runs
@@ -124,6 +133,13 @@ def _compute_env_test_impl(ctx):
             go_sdk_name = "@go_sdk",
         ),
     )
+
+    actual = compute_env(
+        _mock_ctx({"GO_REPOSITORY_USE_HOST_MODCACHE": "1"}, _GO_ENV, sdk_allowed = False),
+        go_sdk_name = "@go_sdk",
+    )
+    asserts.false(env, "GOMODCACHE" in actual)
+    asserts.false(env, "GOROOT" in actual)
 
     return unittest.end(env)
 
@@ -261,9 +277,44 @@ def _resolve_go_env_test_impl(ctx):
 
 resolve_go_env_test = unittest.make(_resolve_go_env_test_impl)
 
-def env_test_suite(name):
+def _module_cache_file_test_impl(ctx):  # type: (ctx) -> list
+    env = unittest.begin(ctx)
+    written = {}
+    settings = {"GOMODCACHE": "/host/pkg/mod", "GOTOOLCHAIN": "local"}
+    write_go_env_file(struct(file = lambda path, content: written.update({path: content})), settings)
+    asserts.false(env, "GOMODCACHE" in written["go.env"])
+    asserts.equals(env, "/host/pkg/mod", settings["GOMODCACHE"])
+    for flag in ["GO_REPOSITORY_USE_HOST_MODCACHE", "GO_REPOSITORY_USE_HOST_CACHE"]:
+        watches = []
+        compute_env(
+            _mock_ctx({flag: "1"}, _GO_ENV, getenv_calls = watches),
+            go_sdk_name = "@go_sdk",
+        )
+        for name in [flag, "GOMODCACHE", "GOPATH", "GOENV"]:
+            asserts.true(env, name in watches)
+        watches = []
+        resolved = resolve_go_env(
+            _mock_ctx({flag: "1"}, _GO_ENV | {"GOMODCACHE": "/sdk/default/pkg/mod"}, getenv_calls = watches),
+            {"GOROOT_LABEL": "@go_sdk//:ROOT"},
+            "/cache/go.env",
+        )
+        asserts.equals(env, "/sdk/default/pkg/mod", resolved["GOMODCACHE"])
+        for name in [flag, "GOMODCACHE", "GOPATH", "GOENV"]:
+            asserts.false(env, name in watches)
+    resolved = resolve_go_env(
+        _mock_ctx({"GO_REPOSITORY_USE_HOST_CACHE": "1"}, _GO_ENV | {"GOMODCACHE": ""}),
+        {"GOROOT_LABEL": "@go_sdk//:ROOT"},
+        "/cache/go.env",
+    )
+    asserts.false(env, "GOMODCACHE" in resolved)
+    return unittest.end(env)
+
+module_cache_file_test = unittest.make(_module_cache_file_test_impl)
+
+def env_test_suite(name):  # type: (str) -> None
     unittest.suite(
         name,
+        module_cache_file_test,
         compute_env_test,
         host_network_env_test,
         host_vcs_env_test,

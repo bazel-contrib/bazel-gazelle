@@ -47,7 +47,7 @@ _SHARED_REPOS = [
     "google.golang.org/protobuf",
 ]
 
-def go_deps_impl(module_ctx):
+def go_deps_impl(module_ctx):  # type: (module_ctx) -> Any
     module_ctx = _wrap_module_ctx_for_testability(module_ctx)
 
     # Identify the root module and process config and overrides.

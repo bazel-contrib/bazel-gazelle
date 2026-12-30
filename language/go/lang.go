@@ -59,6 +59,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/compat"
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
@@ -81,18 +82,26 @@ type goLang struct {
 // repositoryConfigInputs collects Go imports and internal visibility prefixes
 // across goConfig clones.
 type repositoryConfigInputs struct {
+	mu     sync.Mutex
 	output string
 	used   map[string]bool
 }
 
 func (r *repositoryConfigInputs) record(importpath string) {
-	if r != nil && r.output != "" && importpath != "" {
+	if r != nil && r.output != "" {
+		if importpath == "" {
+			importpath = "*"
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
 		r.used[strings.TrimSuffix(importpath, "/")] = true
 	}
 }
 
 func (gl *goLang) OnFinish(context.Context) error {
 	r := &gl.repoConfigInputs
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.output == "" {
 		return nil
 	}
