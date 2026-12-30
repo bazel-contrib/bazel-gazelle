@@ -180,6 +180,8 @@ GO_REPOSITORY_TOOLS_SRCS = [
     Label("//v2/walk:cache.go"),
     Label("//v2/walk:config.go"),
     Label("//v2/walk:dirinfo.go"),
+    Label("//v2/walk:dirinfo_linux.go"),
+    Label("//v2/walk:dirinfo_other.go"),
     Label("//v2/walk:walk.go"),
     Label("//walk:BUILD.bazel"),
     Label("//walk:cache.go"),

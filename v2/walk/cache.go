@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"path"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
@@ -55,6 +56,16 @@ func (c *Cache) GetDirInfo(rel string) (DirInfo, error) {
 		rel = ""
 	}
 
+	if raw, ok := c.entryMap.Load(rel); ok {
+		entry := raw.(*cacheEntry)
+		if !entry.done.Load() {
+			<-entry.doneC
+		}
+		if !entry.info.ancestorErr && !entry.info.excludedSelf {
+			return entry.info, entry.err
+		}
+	}
+
 	// Ensure all ancestors are loaded before loading rel itself, since their
 	// configuration may exclude rel.
 	var prevCfg *walkConfig = nil
@@ -72,6 +83,7 @@ func (c *Cache) GetDirInfo(rel string) (DirInfo, error) {
 }
 
 type cacheEntry struct {
+	done  atomic.Bool
 	doneC chan struct{}
 	info  DirInfo
 	err   error
@@ -86,12 +98,18 @@ type cacheEntry struct {
 // get may be called by multiple threads concurrently. Later calls block
 // until the result from the first call is ready.
 func (c *Cache) get(key string) (DirInfo, error) {
+	return c.getWithLoader(key, c.load)
+}
+
+func (c *Cache) getWithLoader(key string, load func(string) (DirInfo, error)) (DirInfo, error) {
 	// Optimistically load the entry. This is technically unnecessary, but it
 	// avoids allocating a new entry in the case where one already exists.
 	raw, ok := c.entryMap.Load(key)
 	if ok {
 		entry := raw.(*cacheEntry)
-		<-entry.doneC
+		if !entry.done.Load() {
+			<-entry.doneC
+		}
 		return entry.info, entry.err
 	}
 
@@ -101,30 +119,26 @@ func (c *Cache) get(key string) (DirInfo, error) {
 	raw, loaded := c.entryMap.LoadOrStore(key, entry)
 	if loaded {
 		entry = raw.(*cacheEntry)
-		<-entry.doneC
+		if !entry.done.Load() {
+			<-entry.doneC
+		}
 		return entry.info, entry.err
 	}
 
 	// Read the directory contents.
 	defer close(entry.doneC)
-	entry.info, entry.err = c.load(key)
+	entry.info, entry.err = load(key)
+	entry.done.Store(true)
 	return entry.info, entry.err
 }
 
 // getLoaded returns the result of a previous call to get with the same key.
 // getLoaded panics if get was not called or has not returned yet.
 func (c *Cache) getLoaded(key string) (DirInfo, error) {
-	e, ok := c.entryMap.Load(key)
-	if ok {
-		select {
-		case <-e.(*cacheEntry).doneC:
-		default:
-			ok = false
-		}
-	}
-	if !ok {
+	raw, ok := c.entryMap.Load(key)
+	if !ok || !raw.(*cacheEntry).done.Load() {
 		panic(fmt.Sprintf("getLoaded called for %q before it was loaded", key))
 	}
-	ce := e.(*cacheEntry)
-	return ce.info, ce.err
+	entry := raw.(*cacheEntry)
+	return entry.info, entry.err
 }
