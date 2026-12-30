@@ -24,9 +24,9 @@ import (
 	"strings"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
-	"github.com/bazelbuild/bazel-gazelle/language/proto"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	"github.com/bazelbuild/bazel-gazelle/language/proto"
 )
 
 // goPackage contains metadata for a set of .go and .proto files that can be
@@ -62,7 +62,8 @@ type protoTarget struct {
 // than one select expression; dependencies cannot be duplicated), so we need
 // to build these carefully.
 type platformStringsBuilder struct {
-	strs map[string]platformStringInfo
+	strs      map[string]platformStringInfo
+	platforms []rule.Platform
 }
 
 // platformStringInfo contains information about a single string (source,
@@ -305,7 +306,13 @@ func goProtoImportPath(c *config.Config, pkg proto.Package, rel string) string {
 func (t *goTarget) addFile(c *config.Config, er *embedResolver, info fileInfo) {
 	t.cgo = t.cgo || info.isCgo
 	add := getPlatformStringsAddFunction(c, info, nil)
-	add(&t.sources, info.name)
+	// Preserve source and embedded-data declarations for all upstream platforms.
+	// rules_go applies each source's build constraints when compiling it.
+	addSource := add
+	if getGoConfig(c).platforms != nil {
+		addSource = getUnfilteredPlatformStringsAddFunction(c, info, nil)
+	}
+	addSource(&t.sources, info.name)
 	add(&t.imports, info.imports...)
 	if er != nil {
 		for _, embed := range info.embeds {
@@ -314,7 +321,7 @@ func (t *goTarget) addFile(c *config.Config, er *embedResolver, info fileInfo) {
 				log.Print(err)
 				continue
 			}
-			add(&t.embedSrcs, embedSrcs...)
+			addSource(&t.embedSrcs, embedSrcs...)
 		}
 	}
 	for _, cppopts := range info.cppopts {
@@ -371,6 +378,20 @@ func (t *protoTarget) addFile(info fileInfo) {
 // a *platformStringsBuilder under the same set of constraints. This is a
 // performance optimization to avoid evaluating constraints repeatedly.
 func getPlatformStringsAddFunction(c *config.Config, info fileInfo, cgoTags *cgoTagsAndOpts) func(sb *platformStringsBuilder, ss ...string) {
+	add := getUnfilteredPlatformStringsAddFunction(c, info, cgoTags)
+	platforms := getGoConfig(c).platforms
+	isOSSpecific, isArchSpecific := isOSArchSpecific(info, cgoTags)
+	if platforms == nil || (!isOSSpecific && !isArchSpecific) {
+		return add
+	}
+	return func(sb *platformStringsBuilder, ss ...string) {
+		sb.platforms = platforms
+		add(sb, ss...)
+	}
+}
+
+// Keep upstream constraint classification and merging; filter only the result.
+func getUnfilteredPlatformStringsAddFunction(c *config.Config, info fileInfo, cgoTags *cgoTagsAndOpts) func(sb *platformStringsBuilder, ss ...string) {
 	isOSSpecific, isArchSpecific := isOSArchSpecific(info, cgoTags)
 	v := getGoConfig(c).rulesGoVersion
 	constraintPrefix := "@" + getGoConfig(c).rulesGoRepoName + "//go/platform:"
@@ -582,6 +603,40 @@ func (sb *platformStringsBuilder) build() rule.PlatformStrings {
 	if ps.Platform != nil {
 		for _, ss := range ps.Platform {
 			sort.Strings(ss)
+		}
+	}
+	if sb.platforms != nil {
+		allowedOS := make(map[string]bool)
+		allowedArch := make(map[string]bool)
+		allowedPlatform := make(map[rule.Platform]bool)
+		for _, p := range sb.platforms {
+			allowedOS[p.OS] = true
+			allowedArch[p.Arch] = true
+			allowedPlatform[p] = true
+		}
+		for os := range ps.OS {
+			if !allowedOS[os[strings.LastIndexByte(os, ':')+1:]] {
+				delete(ps.OS, os)
+			}
+		}
+		for arch := range ps.Arch {
+			if !allowedArch[arch[strings.LastIndexByte(arch, ':')+1:]] {
+				delete(ps.Arch, arch)
+			}
+		}
+		for p := range ps.Platform {
+			if !allowedPlatform[p.Platform] {
+				delete(ps.Platform, p)
+			}
+		}
+		if len(ps.OS) == 0 {
+			ps.OS = nil
+		}
+		if len(ps.Arch) == 0 {
+			ps.Arch = nil
+		}
+		if len(ps.Platform) == 0 {
+			ps.Platform = nil
 		}
 	}
 	return ps

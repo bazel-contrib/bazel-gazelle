@@ -58,6 +58,9 @@ type goConfig struct {
 	// -build_tags or # gazelle:build_tags. Some tags, like gc, are always on.
 	genericTags map[string]bool
 
+	// platforms limits dependency and flag conditions; nil keeps all platforms.
+	platforms []rule.Platform
+
 	// prefix is a prefix of an import path, used to generate importpath
 	// attributes. Set with -go_prefix or # gazelle:prefix.
 	prefix string
@@ -424,6 +427,7 @@ func (*goLang) KnownDirectives() []string {
 		"go_grpc_compilers",
 		"go_naming_convention",
 		"go_naming_convention_external",
+		"go_platforms",
 		"go_proto_compilers",
 		"go_search",
 		"go_test",
@@ -439,6 +443,7 @@ func (gl *goLang) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config) 
 	case "fix", "update":
 		gl.repoConfigInputs = repositoryConfigInputs{used: make(map[string]bool)}
 		gc.repoConfigInputs = &gl.repoConfigInputs
+		fs.Func("go_platforms", "comma-separated GOOS_GOARCH pairs for dependency and flag generation; empty or all keeps every platform", gc.setPlatforms)
 		fs.StringVar(&gl.repoConfigInputs.output, "go_repository_config_inputs", "", "write consulted imports and visibility prefixes for go_repository")
 		fs.Var(
 			tagsFlag(gc.setBuildTags),
@@ -627,6 +632,10 @@ Update io_bazel_rules_go to a newer version in your WORKSPACE file.`
 		}
 		for _, d := range f.Directives {
 			switch d.Key {
+			case "go_platforms":
+				if err := gc.setPlatforms(d.Value); err != nil {
+					log.Print(err)
+				}
 			case "build_tags":
 				if err := gc.setBuildTags(d.Value); err != nil {
 					log.Print(err)
@@ -949,4 +958,30 @@ func detectNamingConvention(c *config.Config, rootFile *rule.File) namingConvent
 		return importNamingConvention
 	}
 	return nc
+}
+
+func (gc *goConfig) setPlatforms(value string) error {
+	if value == "" || value == "all" {
+		gc.platforms = nil
+		return nil
+	}
+	var platforms []rule.Platform
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		os, arch, ok := strings.Cut(item, "_")
+		platform := rule.Platform{OS: os, Arch: arch}
+		known := false
+		for _, candidate := range rule.KnownPlatforms {
+			if candidate == platform {
+				known = true
+				break
+			}
+		}
+		if !ok || !known {
+			return fmt.Errorf("unknown Go platform %q", item)
+		}
+		platforms = append(platforms, platform)
+	}
+	gc.platforms = platforms
+	return nil
 }

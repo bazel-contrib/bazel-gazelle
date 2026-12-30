@@ -567,3 +567,28 @@ func TestSplitValue(t *testing.T) {
 
 	}
 }
+
+func TestGoPlatformSelectionIsOptIn(t *testing.T) {
+	c, _, _ := testConfig(t)
+	if getGoConfig(c).platforms != nil {
+		t.Fatal("default configuration filters platforms")
+	}
+	for _, value := range []string{"linux_amd64", "darwin_arm64,linux_arm64", "all", ""} {
+		if err := getGoConfig(c).setPlatforms(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := getGoConfig(c).setPlatforms("invalid_amd64"); err == nil {
+		t.Fatal("invalid platform accepted")
+	}
+	selected, _, _ := testConfig(t, "-go_platforms=windows_amd64")
+	child := selected.Clone()
+	file := rule.EmptyFile("child/BUILD.bazel", "child")
+	file.Directives = []rule.Directive{{Key: "go_platforms", Value: "all"}}
+	if err := (&goLang{}).Configure(t.Context(), config.ConfigureArgs{Config: child, Rel: "child", File: file}); err != nil {
+		t.Fatal(err)
+	}
+	if getGoConfig(child).platforms != nil || len(getGoConfig(selected).platforms) != 1 {
+		t.Fatal("platform reset modified the parent")
+	}
+}
