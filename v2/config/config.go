@@ -143,15 +143,15 @@ func New() *Config {
 // Configurer.Configure should do this, if needed.
 func (c *Config) Clone() *Config {
 	cc := *c
-	cc.Exts = make(map[string]interface{})
+	cc.Exts = make(map[string]interface{}, len(c.Exts))
 	for k, v := range c.Exts {
 		cc.Exts[k] = v
 	}
-	cc.KindMap = make(map[string]MappedKind)
+	cc.KindMap = make(map[string]MappedKind, len(c.KindMap))
 	for k, v := range c.KindMap {
 		cc.KindMap[k] = v
 	}
-	cc.AliasMap = make(map[string]string)
+	cc.AliasMap = make(map[string]string, len(c.AliasMap))
 	for k, v := range c.AliasMap {
 		cc.AliasMap[k] = v
 	}

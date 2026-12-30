@@ -567,3 +567,30 @@ func TestSplitValue(t *testing.T) {
 
 	}
 }
+
+func TestConfigureReusesUnchangedGoConfig(t *testing.T) {
+	c := testLoadConfig()
+	parent := newGoConfig()
+	c.Exts[goName] = parent
+	parent.moduleMode = true
+	gl := &goLang{}
+	child := c.Clone()
+	if err := gl.Configure(t.Context(), config.ConfigureArgs{Config: child, Rel: "child"}); err != nil {
+		t.Fatal(err)
+	}
+	if getGoConfig(child) != parent {
+		t.Fatal("unchanged child did not reuse parent config")
+	}
+	changed := c.Clone()
+	file := rule.EmptyFile("BUILD.bazel", "child")
+	file.Directives = []rule.Directive{{Key: "go_visibility", Value: "//visibility:private"}}
+	if err := gl.Configure(t.Context(), config.ConfigureArgs{Config: changed, Rel: "child", File: file}); err != nil {
+		t.Fatal(err)
+	}
+	if getGoConfig(changed) == parent {
+		t.Fatal("changed child reused parent config")
+	}
+	if len(parent.goVisibility) != 0 {
+		t.Fatal("child changed parent config")
+	}
+}

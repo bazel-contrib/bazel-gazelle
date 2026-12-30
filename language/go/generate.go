@@ -22,9 +22,11 @@ import (
 	"log"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/language"
@@ -42,25 +44,34 @@ func (gl *goLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 
 	// This is a collection of proto_library rule names that have a corresponding
 	// go_proto_library rule already generated.
-	goProtoRules := make(map[string]struct{})
+	var goProtoRules map[string]struct{}
 
 	var protoRuleNames []string
-	protoPackages := make(map[string]proto.Package)
-	protoFileInfo := make(map[string]proto.FileInfo)
+	var protoPackages map[string]proto.Package
+	var protoFileInfo map[string]proto.FileInfo
 	for _, r := range args.OtherGen {
 		if r.Kind() == "go_proto_library" {
 			if proto := r.AttrString("proto"); proto != "" {
+				if goProtoRules == nil {
+					goProtoRules = make(map[string]struct{})
+				}
 				goProtoRules[proto] = struct{}{}
 			}
 			if protos := r.AttrStrings("protos"); protos != nil {
+				if goProtoRules == nil {
+					goProtoRules = make(map[string]struct{}, len(protos))
+				}
 				for _, proto := range protos {
 					goProtoRules[proto] = struct{}{}
 				}
 			}
-
 		}
 		if r.Kind() != "proto_library" {
 			continue
+		}
+		if protoPackages == nil {
+			protoPackages = make(map[string]proto.Package)
+			protoFileInfo = make(map[string]proto.FileInfo)
 		}
 		pkg := r.PrivateAttr(proto.PackageKey).(proto.Package)
 		protoPackages[r.Name()] = pkg
@@ -69,7 +80,9 @@ func (gl *goLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 		}
 		protoRuleNames = append(protoRuleNames, r.Name())
 	}
-	sort.Strings(protoRuleNames)
+	if len(protoRuleNames) > 1 {
+		sort.Strings(protoRuleNames)
+	}
 	var emptyProtoRuleNames []string
 	for _, r := range args.OtherEmpty {
 		if r.Kind() == "proto_library" {
@@ -79,15 +92,20 @@ func (gl *goLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 
 	// If proto rule generation is enabled, exclude .pb.go files that correspond
 	// to any .proto files present.
-	regularFiles := append([]string{}, args.RegularFiles...)
-	genFiles := append([]string{}, args.GenFiles...)
-	if !pcMode.ShouldIncludePregeneratedFiles() {
+	regularFiles := args.RegularFiles
+	genFiles := args.GenFiles
+	if len(protoFileInfo) > 0 && !pcMode.ShouldIncludePregeneratedFiles() {
+		regularFiles = append([]string(nil), args.RegularFiles...)
+		genFiles = append([]string(nil), args.GenFiles...)
 		keep := func(f string) bool {
-			for _, suffix := range []string{".pb.go", "_grpc.pb.go"} {
-				if strings.HasSuffix(f, suffix) {
-					if _, ok := protoFileInfo[strings.TrimSuffix(f, suffix)+".proto"]; ok {
+			if strings.HasSuffix(f, ".pb.go") {
+				if strings.HasSuffix(f, "_grpc.pb.go") {
+					if _, ok := protoFileInfo[strings.TrimSuffix(f, "_grpc.pb.go")+".proto"]; ok {
 						return false
 					}
+				}
+				if _, ok := protoFileInfo[strings.TrimSuffix(f, ".pb.go")+".proto"]; ok {
+					return false
 				}
 			}
 			return true
@@ -97,12 +115,12 @@ func (gl *goLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 	}
 
 	// Split regular files into files which can determine the package name and
-	// import path and other files.
+	// import path and other files relevant to Go/cgo builds.
 	var goFiles, otherFiles []string
 	for _, f := range regularFiles {
 		if strings.HasSuffix(f, ".go") {
 			goFiles = append(goFiles, f)
-		} else {
+		} else if isRelevantOtherFile(f) {
 			otherFiles = append(otherFiles, f)
 		}
 	}
@@ -143,14 +161,15 @@ func (gl *goLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 			srcdir = path.Join("..", repoName, srcdir)
 		}
 	}
-	goFileInfos := make([]fileInfo, len(goFiles))
+	goFileInfos := parseGoFilesParallel(args.Dir, srcdir, goFiles)
+	var embeds []fileEmbed
+	for i := range goFileInfos {
+		embeds = append(embeds, goFileInfos[i].embeds...)
+	}
 	var er *embedResolver
-	for i, name := range goFiles {
-		path := filepath.Join(args.Dir, name)
-		goFileInfos[i] = goFileInfo(path, srcdir)
-		if len(goFileInfos[i].embeds) > 0 && er == nil {
-			er = newEmbedResolver(args.Dir, args.Rel, c.ValidBuildFileNames, gl.goPkgRels, args.Subdirs, args.RegularFiles, args.GenFiles)
-		}
+	if len(embeds) > 0 {
+		subdirs := filterEmbedSubdirs(args.Subdirs, embeds)
+		er = newEmbedResolver(args.Dir, args.Rel, c.ValidBuildFileNames, gl.goPkgRels, subdirs, args.RegularFiles, args.GenFiles)
 	}
 	goPackageMap, goFilesWithUnknownPackage := buildPackages(c, args.Dir, args.Rel, hasTestdata, er, goFileInfos)
 
@@ -310,27 +329,29 @@ func (gl *goLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 		// Process generated files. Note that generated files may have the same names
 		// as static files. Bazel will use the generated files, but we will look at
 		// the content of static files, assuming they will be the same.
-		regularFileSet := make(map[string]bool)
-		for _, f := range regularFiles {
-			regularFileSet[f] = true
-		}
-		// Some of the generated files may have been consumed by other rules
-		consumedFileSet := make(map[string]bool)
-		for _, r := range args.OtherGen {
-			for _, f := range r.AttrStrings("srcs") {
-				consumedFileSet[f] = true
+		if len(genFiles) > 0 {
+			regularFileSet := make(map[string]bool, len(regularFiles))
+			for _, f := range regularFiles {
+				regularFileSet[f] = true
 			}
-			if f := r.AttrString("src"); f != "" {
-				consumedFileSet[f] = true
+			// Some of the generated files may have been consumed by other rules
+			consumedFileSet := make(map[string]bool)
+			for _, r := range args.OtherGen {
+				for _, f := range r.AttrStrings("srcs") {
+					consumedFileSet[f] = true
+				}
+				if f := r.AttrString("src"); f != "" {
+					consumedFileSet[f] = true
+				}
 			}
-		}
-		for _, f := range genFiles {
-			if regularFileSet[f] || consumedFileSet[f] {
-				continue
-			}
-			info := fileNameInfo(filepath.Join(args.Dir, f))
-			if err := pkg.addFile(c, er, info, cgo); err != nil {
-				log.Print(err)
+			for _, f := range genFiles {
+				if regularFileSet[f] || consumedFileSet[f] {
+					continue
+				}
+				info := fileNameInfo(filepath.Join(args.Dir, f))
+				if err := pkg.addFile(c, er, info, cgo); err != nil {
+					log.Print(err)
+				}
 			}
 		}
 
@@ -415,6 +436,19 @@ func (gl *goLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 	return res, nil
 }
 
+func isRelevantOtherFile(name string) bool {
+	if len(name) == 0 || name[0] == '.' || name[0] == '_' {
+		return false
+	}
+	switch path.Ext(name) {
+	case ".c", ".cc", ".cpp", ".cxx", ".m", ".mm",
+		".h", ".hh", ".hpp", ".hxx",
+		".s", ".S", ".proto", ".pgo":
+		return true
+	}
+	return false
+}
+
 func filterFiles(files *[]string, pred func(string) bool) {
 	w := 0
 	for r := 0; r < len(*files); r++ {
@@ -428,6 +462,9 @@ func filterFiles(files *[]string, pred func(string) bool) {
 }
 
 func buildPackages(c *config.Config, dir, rel string, hasTestdata bool, er *embedResolver, goFiles []fileInfo) (packageMap map[string]*goPackage, goFilesWithUnknownPackage []fileInfo) {
+	if len(goFiles) == 0 {
+		return nil, nil
+	}
 	// Process .go and .proto files first, since these determine the package name.
 	packageMap = make(map[string]*goPackage)
 	for _, f := range goFiles {
@@ -1042,4 +1079,36 @@ func (g *generator) addRelsToIndex(ps rule.PlatformStrings) {
 		}
 		return true
 	})
+}
+
+func parseGoFilesParallel(dir, srcdir string, names []string) []fileInfo {
+	results := make([]fileInfo, len(names))
+	logs := make([][]string, len(names))
+	workers := min(runtime.GOMAXPROCS(0), len(names))
+	var next atomic.Uint64
+	var wg sync.WaitGroup
+	parse := func() {
+		for {
+			i := int(next.Add(1) - 1)
+			if i >= len(names) {
+				return
+			}
+			results[i], logs[i] = goFileInfoWithLogs(filepath.Join(dir, names[i]), srcdir)
+		}
+	}
+	if workers < 2 {
+		parse()
+	} else {
+		wg.Add(workers)
+		for range workers {
+			go func() { defer wg.Done(); parse() }()
+		}
+		wg.Wait()
+	}
+	for _, messages := range logs {
+		for _, message := range messages {
+			log.Print(message)
+		}
+	}
+	return results
 }
