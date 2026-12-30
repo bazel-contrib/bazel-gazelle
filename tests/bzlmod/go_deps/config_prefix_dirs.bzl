@@ -49,14 +49,14 @@ TEST = r"""
             "v2/go.mod"
           ],
           "module_names": {
-            "@config_prefix_dirs": "config_prefix_dirs"
+            "@": "config_prefix_dirs"
           },
           "prefix_dirs": {
             "example.com/config_prefix_dirs/v2": "v2"
           },
           "repo_names": {
-            "example.com/config_prefix_dirs": "@config_prefix_dirs",
-            "example.com/config_prefix_dirs/v2": "@config_prefix_dirs"
+            "example.com/config_prefix_dirs": "@",
+            "example.com/config_prefix_dirs/v2": "@"
           }
         }
       ]

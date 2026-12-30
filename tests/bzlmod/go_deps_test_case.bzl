@@ -71,6 +71,10 @@ def parse_go_deps_test_case(s):
             to all fields after decoding.
     """
     d = json.decode(s)
+
+    # Bazel gives the main repo an empty name.
+    root_name = d["modules"][0]["name"]
+    d = json.decode(s.replace("@@{}//".format(root_name), "@@//"))
     return struct(
         name = d["name"],
         modules = [_parse_module(m) for m in d["modules"]],
