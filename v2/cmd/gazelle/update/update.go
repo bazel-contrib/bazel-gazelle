@@ -551,11 +551,6 @@ func Run(
 			empty = append(empty, res.Empty...)
 			gen = append(gen, res.Gen...)
 			generatedLoads = append(generatedLoads, res.Loads...)
-			for _, raw := range res.Imports {
-				if provider, ok := raw.(interface{ GazelleLoads() []rule.LoadInfo }); ok {
-					generatedLoads = append(generatedLoads, provider.GazelleLoads()...)
-				}
-			}
 			if c.IndexLibraries {
 				relsToVisit = append(relsToVisit, res.RelsToIndex...)
 			}
@@ -1176,30 +1171,16 @@ func applyKindMappings(mappedKinds []config.MappedKind, loads []rule.LoadInfo) [
 		return loads
 	}
 
-	// Add new RuleInfos or replace existing ones with merged ones.
+	// Explicit mappings take precedence over global and package loads.
 	mappedLoads := make([]rule.LoadInfo, len(loads))
 	copy(mappedLoads, loads)
 	for _, mappedKind := range mappedKinds {
-		mappedLoads = appendOrMergeKindMapping(mappedLoads, mappedKind)
+		mappedLoads = append(mappedLoads, rule.LoadInfo{
+			Name:    mappedKind.KindLoad,
+			Symbols: []string{mappedKind.KindName},
+		})
 	}
 	return mappedLoads
-}
-
-// appendOrMergeKindMapping adds LoadInfo for the given replacement.
-func appendOrMergeKindMapping(mappedLoads []rule.LoadInfo, mappedKind config.MappedKind) []rule.LoadInfo {
-	// If mappedKind.KindLoad already exists in the list, create a merged copy.
-	for i, load := range mappedLoads {
-		if load.Name == mappedKind.KindLoad {
-			mappedLoads[i].Symbols = append(load.Symbols, mappedKind.KindName)
-			return mappedLoads
-		}
-	}
-
-	// Add a new LoadInfo.
-	return append(mappedLoads, rule.LoadInfo{
-		Name:    mappedKind.KindLoad,
-		Symbols: []string{mappedKind.KindName},
-	})
 }
 
 func isDirErr(err error) bool {

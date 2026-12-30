@@ -11,6 +11,7 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/compat"
 	"github.com/bazel-contrib/bazel-gazelle/v2/label"
 	"github.com/bazel-contrib/bazel-gazelle/v2/language"
+	"github.com/bazel-contrib/bazel-gazelle/v2/merger"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
 	"github.com/bazelbuild/bazel-gazelle/config"
 	languagev1 "github.com/bazelbuild/bazel-gazelle/language"
@@ -122,16 +123,98 @@ func TestGeneratedLoadsArePackageSpecific(t *testing.T) {
 	}
 }
 
-type packageLoadTestLanguage struct{}
+type packageLoadTestLanguage struct{ imports []any }
 
 func (packageLoadTestLanguage) Name() string           { return "package_load_test" }
 func (packageLoadTestLanguage) Kinds() []rule.KindInfo { return []rule.KindInfo{{Name: "generated"}} }
-func (packageLoadTestLanguage) Generate(_ context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
+func (l packageLoadTestLanguage) Generate(_ context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
 	if args.Rel == "" {
 		return language.GenerateResult{}, nil
 	}
 	return language.GenerateResult{
-		Gen:   []*rule.Rule{rule.NewRule("generated", "target")},
-		Loads: []rule.LoadInfo{{Name: "//tools:" + args.Rel + ".bzl", Symbols: []string{"generated"}}},
+		Gen:     []*rule.Rule{rule.NewRule("generated", "target")},
+		Imports: l.imports,
+		Loads:   []rule.LoadInfo{{Name: "//tools:" + args.Rel + ".bzl", Symbols: []string{"generated"}}},
 	}, nil
+}
+
+type opaqueLoadInfo struct{}
+
+func (opaqueLoadInfo) GazelleLoads() []rule.LoadInfo { panic("opaque imports were inspected") }
+
+func TestGeneratedLoadsIgnoreOpaqueImports(t *testing.T) {
+	for _, raw := range []any{(*opaqueLoadInfo)(nil), opaqueLoadInfo{}} {
+		dir := t.TempDir()
+		for _, pkg := range []string{"", "one"} {
+			if err := os.MkdirAll(filepath.Join(dir, pkg), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, pkg, "BUILD.bazel"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Run(t.Context(), []language.Language{packageLoadTestLanguage{imports: []any{raw}}}, dir, []string{"-r"}); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(filepath.Join(dir, "one", "BUILD.bazel"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), `load("//tools:one.bzl", "generated")`) {
+			t.Fatalf("unexpected loads: %s", content)
+		}
+	}
+}
+
+func TestMappedLoadsOverrideWithoutMutatingCatalog(t *testing.T) {
+	names := []string{"unrelated", "generated"}
+	loads := []rule.LoadInfo{
+		{Name: "//tools:global.bzl", Symbols: names[:1]},
+		{Name: "//tools:package.bzl", Symbols: names[1:]},
+	}
+	mapped := applyKindMappings([]config.MappedKind{{FromKind: "generated", KindName: "wrapped", KindLoad: "//tools:global.bzl"}}, loads)
+	if names[1] != "generated" {
+		t.Fatalf("catalog mutated: %v", names)
+	}
+	f := rule.EmptyFile("BUILD.bazel", "")
+	rule.NewRule("wrapped", "target").Insert(f)
+	merger.NewLoadFixer(mapped).Fix(f)
+	if got := string(f.Format()); !strings.Contains(got, `load("//tools:global.bzl", "wrapped")`) {
+		t.Fatalf("wrong mapping: %s", got)
+	}
+	mapped = applyKindMappings([]config.MappedKind{{FromKind: "generated", KindName: "generated", KindLoad: "//tools:global.bzl"}}, loads)
+	f = rule.EmptyFile("BUILD.bazel", "")
+	rule.NewRule("generated", "target").Insert(f)
+	merger.NewLoadFixer(mapped).Fix(f)
+	if got := string(f.Format()); !strings.Contains(got, `load("//tools:global.bzl", "generated")`) {
+		t.Fatalf("wrong mapping: %s", got)
+	}
+}
+
+type v1PackageLoadTestLanguage struct{ mapKindTestLanguage }
+
+func (v1PackageLoadTestLanguage) GenerateRules(args languagev1.GenerateArgs) languagev1.GenerateResult {
+	return languagev1.GenerateResult{
+		Gen:   []*rule.Rule{rule.NewRule("generated", "target")},
+		Loads: []rule.LoadInfo{{Name: "//tools:legacy.bzl", Symbols: []string{"generated"}}},
+	}
+}
+func TestV1GeneratedLoadsForwarded(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(t.Context(), []language.Language{compat.LanguageV2(v1PackageLoadTestLanguage{mapKindTestLanguage{indexed: new(bool)}})}, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "BUILD.bazel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), `load("//tools:legacy.bzl", "generated")`) {
+		t.Fatalf("missing v1 load: %s", content)
+	}
 }

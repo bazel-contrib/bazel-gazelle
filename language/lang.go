@@ -205,3 +205,6 @@ type GenerateResult struct {
 	// with multiple language extensions.
 	RelsToIndex []string
 }
+
+// GetLoads returns loads managed for this package.
+func (r GenerateResult) GetLoads() []rule.LoadInfo { return r.Loads }
