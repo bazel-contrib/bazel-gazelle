@@ -19,8 +19,12 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -824,5 +828,231 @@ func TestIsOSArchSpecific(t *testing.T) {
 				t.Errorf("(-want, +got): %s", diff)
 			}
 		})
+	}
+}
+
+func TestGoFileInfoLargeAndScannerEdgeCases(t *testing.T) {
+	pad := string(bytes.Repeat([]byte("// padding comment line to exceed the initial 8KB read buffer\n"), 200))
+	cases := []struct {
+		name        string
+		content     string
+		wantPkg     string
+		wantImports []string
+		wantMain    bool
+		wantEmbeds  []string
+	}{
+		{
+			name:        "large_body_after_imports.go",
+			content:     "package foo\n\nimport \"example.com/a\"\n\nfunc f() {}\n" + pad,
+			wantPkg:     "foo",
+			wantImports: []string{"example.com/a"},
+		},
+		{
+			name:        "large_header_before_imports.go",
+			content:     pad + "\npackage foo\n\nimport (\n\t\"example.com/a\"\n\t\"example.com/b\"\n)\n\nfunc f() {}\n",
+			wantPkg:     "foo",
+			wantImports: []string{"example.com/a", "example.com/b"},
+		},
+		{
+			name:        "main_past_8kb.go",
+			content:     "package main\n\nimport \"example.com/a\"\n\nfunc helper() {}\n" + pad + "\nfunc main() {}\n",
+			wantPkg:     "main",
+			wantImports: []string{"example.com/a"},
+			wantMain:    true,
+		},
+		{
+			name:     "main_with_receiver.go",
+			content:  "package main\n\ntype T struct{}\nfunc (t *T) main() {}\n",
+			wantPkg:  "main",
+			wantMain: true,
+		},
+		{
+			name:     "main_with_generic_receiver.go",
+			content:  "package main\n\ntype T[A any] struct{}\nfunc (t *T[A]) main() {}\n",
+			wantPkg:  "main",
+			wantMain: true,
+		},
+		{
+			name:     "main_after_bodyless_decl.go",
+			content:  "package main\n\nfunc stub()\nfunc main() {}\n",
+			wantPkg:  "main",
+			wantMain: true,
+		},
+		{
+			name:        "func_type_returning_main_pkg.go",
+			content:     "package main\n\nimport main \"time\"\n\ntype Factory func() main.Time\ntype Alias = func() main.Time\nvar fn func() main.Time\nfunc helper() func() main.Time { return nil }\n",
+			wantPkg:     "main",
+			wantImports: []string{"time"},
+			wantMain:    false,
+		},
+		{
+			name:     "main_only_in_comment_and_string.go",
+			content:  "package main\n\n// func main() {}\nvar s = `func main() {}`\nfunc helper() { _ = func() { /* func main() */ } }\n",
+			wantPkg:  "main",
+			wantMain: false,
+		},
+		{
+			name:        "embed_past_8kb_and_raw_string.go",
+			content:     "package foo\n\nimport _ \"embed\"\n\nvar fake = `\n//go:embed ignored.txt\n`\n" + pad + "\n//go:embed real.txt \"quoted dir/a.txt\"\nvar real []byte\n",
+			wantPkg:     "foo",
+			wantImports: []string{"embed"},
+			wantEmbeds:  []string{"real.txt", "quoted dir/a.txt"},
+		},
+	}
+
+	tmpDir := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(tmpDir, tc.name)
+			if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got := goFileInfo(p, "")
+			if got.packageName != tc.wantPkg {
+				t.Errorf("packageName = %q, want %q", got.packageName, tc.wantPkg)
+			}
+			if diff := cmp.Diff(tc.wantImports, got.imports); diff != "" {
+				t.Errorf("imports (-want, +got): %s", diff)
+			}
+			if got.hasMainFunction != tc.wantMain {
+				t.Errorf("hasMainFunction = %v, want %v", got.hasMainFunction, tc.wantMain)
+			}
+			var gotEmbeds []string
+			for _, e := range got.embeds {
+				gotEmbeds = append(gotEmbeds, e.path)
+			}
+			if diff := cmp.Diff(tc.wantEmbeds, gotEmbeds); diff != "" {
+				t.Errorf("embeds (-want, +got): %s", diff)
+			}
+		})
+	}
+}
+
+func FuzzGoHeaderMatchesParser(f *testing.F) {
+	for _, source := range []string{
+		"package p\n",
+		"package func",
+		"package A\nimport(;)",
+		"package A\nimport alias\n\"example.com/p\"",
+		"package A\nimport(`\xff`)",
+		"package p; import \"example.com/p\"; var X int",
+		"package p\nimport ( _ \"embed\"; alias `example.com/p`)\nfunc f() {}",
+		"// comment\npackage p\nimport \"C\"\n",
+		"package 日本語\nimport \"fmt\"\n",
+		"package p\nimport \"invalid\n",
+		"package p\nimport (\"x\"\n;\"y\")\n",
+		"package p\n// \uFEFF\nimport \"x\"\n",
+		"package p\nimport `x\uFEFF`\n",
+		"\uFEFFpackage p\nimport \"x\"\n",
+	} {
+		f.Add(source)
+	}
+	f.Fuzz(func(t *testing.T, source string) {
+		pkg, imports, _, _, ok := parseGoHeaderFast([]byte(source), false)
+		if !ok {
+			return
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), "test.go", source, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("fast parser accepted invalid header %q: %v", source, err)
+		}
+		if pkg != parsed.Name.Name {
+			t.Fatalf("package = %q, want %q", pkg, parsed.Name.Name)
+		}
+		var want []string
+		for _, imp := range parsed.Imports {
+			value, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, value)
+		}
+		if diff := cmp.Diff(want, imports); diff != "" {
+			t.Fatalf("imports (-want +got): %s", diff)
+		}
+	})
+}
+
+func TestFilterEmbedSubdirs(t *testing.T) {
+	subdirs := []string{"cmd", "config", "prompts", "testdata"}
+	if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: "schema.sql"}}); len(got) != 0 {
+		t.Errorf("root-only file embed matched subdirs %v, want empty", got)
+	}
+	if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: "prompts/*.md"}}); len(got) != 1 || got[0] != "prompts" {
+		t.Errorf("prompts/*.md matched %v, want [prompts]", got)
+	}
+	if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: "all:testdata"}}); len(got) != 1 || got[0] != "testdata" {
+		t.Errorf("all:testdata matched %v, want [testdata]", got)
+	}
+	if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: "*"}}); len(got) != len(subdirs) {
+		t.Errorf("* matched %v, want all %v", got, subdirs)
+	}
+}
+
+func TestGoFileInfoBodyDiagnosticsAndPositions(t *testing.T) {
+	dir := t.TempDir()
+	malformed := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(malformed, []byte("package main\nfunc main("), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, logs := goFileInfoWithLogs(malformed, dir)
+	if info.hasMainFunction || len(logs) == 0 {
+		t.Fatalf("info = %+v, diagnostics = %v", info, logs)
+	}
+	source := "package p\nimport _ \"embed\"\n//line mapped.go:100\n//go:embed data\nvar data string\n"
+	path := filepath.Join(dir, "embed.go")
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, logs = goFileInfoWithLogs(path, dir)
+	if len(logs) != 0 || len(info.embeds) != 1 {
+		t.Fatalf("info = %+v, logs = %v", info, logs)
+	}
+	if info.embeds[0].pos.Line != 100 || !strings.HasSuffix(info.embeds[0].pos.Filename, "mapped.go") {
+		t.Fatalf("position = %v", info.embeds[0].pos)
+	}
+}
+
+func TestFilterEmbedSubdirsCharacterClasses(t *testing.T) {
+	subdirs := []string{"a", "other"}
+	for _, pattern := range []string{"a[^x]b", "a[/]b", "a[.-0]b"} {
+		if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: pattern}}); len(got) != len(subdirs) {
+			t.Errorf("%q pruned %v", pattern, got)
+		}
+	}
+	if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: "a/[ab].txt"}}); len(got) != 1 || got[0] != "a" {
+		t.Errorf("nested character class matched %v, want [a]", got)
+	}
+}
+
+func TestGoFileInfoUnreadableDirectorySymlink(t *testing.T) {
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	alias := filepath.Join(dir, "alias.go")
+	if err := os.Symlink(locked, alias); err != nil {
+		t.Skip(err)
+	}
+	info, logs := goFileInfoWithLogs(alias, dir)
+	if info.ext != unknownExt || len(logs) != 0 {
+		t.Fatalf("info = %+v, logs = %v", info, logs)
+	}
+}
+
+func BenchmarkGoFileInfoUnicodeBoundary(b *testing.B) {
+	dir := b.TempDir()
+	prefix := "package p\nfunc f() {}\n//"
+	source := prefix + strings.Repeat("a", goFileInitialReadSize-1-len(prefix)) + "é" + strings.Repeat("b", 1<<20)
+	path := filepath.Join(dir, "large.go")
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		goFileInfoWithLogs(path, dir)
 	}
 }

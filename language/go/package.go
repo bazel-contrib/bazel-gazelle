@@ -24,9 +24,9 @@ import (
 	"strings"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
-	"github.com/bazelbuild/bazel-gazelle/language/proto"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	"github.com/bazelbuild/bazel-gazelle/language/proto"
 )
 
 // goPackage contains metadata for a set of .go and .proto files that can be
@@ -148,20 +148,20 @@ func (pkg *goPackage) isBuildable(c *config.Config) bool {
 // firstGoFile returns the name of a .go file if the package contains at least
 // one .go file, or "" otherwise.
 func (pkg *goPackage) firstGoFile() string {
-	goSrcs := []platformStringsBuilder{
-		pkg.library.sources,
-		pkg.binary.sources,
+	for s := range pkg.library.sources.strs {
+		if strings.HasSuffix(s, ".go") {
+			return s
+		}
 	}
-	for _, test := range pkg.tests {
-		goSrcs = append(goSrcs, test.sources)
+	for s := range pkg.binary.sources.strs {
+		if strings.HasSuffix(s, ".go") {
+			return s
+		}
 	}
-
-	for _, sb := range goSrcs {
-		if sb.strs != nil {
-			for s := range sb.strs {
-				if strings.HasSuffix(s, ".go") {
-					return s
-				}
+	for i := range pkg.tests {
+		for s := range pkg.tests[i].sources.strs {
+			if strings.HasSuffix(s, ".go") {
+				return s
 			}
 		}
 	}
@@ -304,6 +304,25 @@ func goProtoImportPath(c *config.Config, pkg proto.Package, rel string) string {
 
 func (t *goTarget) addFile(c *config.Config, er *embedResolver, info fileInfo) {
 	t.cgo = t.cgo || info.isCgo
+	if info.goos == "" && info.goarch == "" && (info.tags == nil || info.tags.empty()) && !info.isCgo {
+		t.sources.addGenericString(info.name)
+		for _, imp := range info.imports {
+			t.imports.addGenericString(imp)
+		}
+		if er != nil {
+			for _, embed := range info.embeds {
+				embedSrcs, err := er.resolve(embed)
+				if err != nil {
+					log.Print(err)
+					continue
+				}
+				for _, s := range embedSrcs {
+					t.embedSrcs.addGenericString(s)
+				}
+			}
+		}
+		return
+	}
 	add := getPlatformStringsAddFunction(c, info, nil)
 	add(&t.sources, info.name)
 	add(&t.imports, info.imports...)

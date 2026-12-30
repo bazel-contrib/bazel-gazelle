@@ -567,3 +567,52 @@ func TestSplitValue(t *testing.T) {
 
 	}
 }
+
+func TestConfigureReusesUnchangedGoConfig(t *testing.T) {
+	c := testLoadConfig()
+	parent := newGoConfig()
+	c.Exts[goName] = parent
+	parent.moduleMode = true
+	gl := &goLang{}
+	child := c.Clone()
+	if err := gl.Configure(t.Context(), config.ConfigureArgs{Config: child, Rel: "child"}); err != nil {
+		t.Fatal(err)
+	}
+	if getGoConfig(child) != parent {
+		t.Fatal("unchanged child did not reuse parent config")
+	}
+	changed := c.Clone()
+	file := rule.EmptyFile("BUILD.bazel", "child")
+	file.Directives = []rule.Directive{{Key: "go_visibility", Value: "//visibility:private"}}
+	if err := gl.Configure(t.Context(), config.ConfigureArgs{Config: changed, Rel: "child", File: file}); err != nil {
+		t.Fatal(err)
+	}
+	if getGoConfig(changed) == parent {
+		t.Fatal("changed child reused parent config")
+	}
+	if len(parent.goVisibility) != 0 {
+		t.Fatal("child changed parent config")
+	}
+}
+
+func TestConfigureChildModuleWithoutParentPrefix(t *testing.T) {
+	c := testLoadConfig()
+	c.RepoRoot = t.TempDir()
+	if err := os.Mkdir(filepath.Join(c.RepoRoot, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.RepoRoot, "child", "go.mod"), []byte("module example.com/child\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent := newGoConfig()
+	parent.moduleMode = true
+	c.Exts[goName] = parent
+	child := c.Clone()
+	err := (&goLang{}).Configure(t.Context(), config.ConfigureArgs{Config: child, Rel: "child", File: rule.EmptyFile("BUILD.bazel", "child")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gc := getGoConfig(child); gc == parent || gc.prefix != "example.com/child" {
+		t.Fatalf("child config = %+v", gc)
+	}
+}

@@ -17,6 +17,7 @@ package golang
 
 import (
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path"
@@ -107,14 +108,14 @@ func newEmbedResolver(dir, rel string, validBuildFileNames []string, pkgRels map
 	}
 
 	for _, subdir := range subdirs {
-		err := filepath.Walk(filepath.Join(dir, subdir), func(p string, info os.FileInfo, err error) error {
+		err := filepath.WalkDir(filepath.Join(dir, subdir), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			fileRel, _ := filepath.Rel(dir, p)
 			fileRel = filepath.ToSlash(fileRel)
-			base := filepath.Base(p)
-			if !info.IsDir() {
+			base := d.Name()
+			if !d.IsDir() {
 				if !isBadEmbedName(base) {
 					add(fileRel, false)
 					return nil
@@ -144,6 +145,40 @@ func newEmbedResolver(dir, rel string, validBuildFileNames []string, pkgRels map
 	}
 
 	return &embedResolver{files: root.entries}
+}
+
+// filterEmbedSubdirs returns only the subdirectories that could possibly match
+// at least one //go:embed pattern's first path component.
+func filterEmbedSubdirs(subdirs []string, embeds []fileEmbed) []string {
+	if len(subdirs) == 0 || len(embeds) == 0 {
+		return nil
+	}
+	firstPatterns := make([]string, 0, len(embeds))
+	for _, e := range embeds {
+		glob := strings.TrimPrefix(e.path, "all:")
+		if i := strings.IndexByte(glob, '/'); i >= 0 {
+			glob = glob[:i]
+		}
+		// Character classes may match separators in the resolver.
+		if strings.Contains(glob, "[") {
+			return subdirs
+		}
+		if glob == "" || glob == "." || glob == "*" {
+			return subdirs
+		}
+		firstPatterns = append(firstPatterns, glob)
+	}
+	var matched []string
+	for _, sub := range subdirs {
+		for _, pat := range firstPatterns {
+			ok, err := path.Match(pat, sub)
+			if err != nil || ok {
+				matched = append(matched, sub)
+				break
+			}
+		}
+	}
+	return matched
 }
 
 // resolve expands a single go:embed pattern into a list of files that should

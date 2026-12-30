@@ -539,10 +539,28 @@ func (*goLang) CheckFlags(fs *flag.FlagSet, c *config.Config) error {
 	return nil
 }
 
+func hasGoDirective(f *rule.File) bool {
+	if f == nil {
+		return false
+	}
+	for _, d := range f.Directives {
+		if strings.HasPrefix(d.Key, "go_") || d.Key == "build_tags" || d.Key == "prefix" || d.Key == "importmap_prefix" {
+			return true
+		}
+	}
+	return false
+}
+
 func (*goLang) Configure(_ context.Context, args config.ConfigureArgs) error {
 	c := args.Config
 	rel := args.Rel
 	f := args.File
+	if raw, ok := c.Exts[goName]; ok && rel != "" {
+		parent := raw.(*goConfig)
+		if parent.moduleMode && (parent.prefixSet || f == nil) && path.Base(rel) != "vendor" && !hasGoDirective(f) {
+			return nil
+		}
+	}
 	var gc *goConfig
 	if raw, ok := c.Exts[goName]; !ok {
 		gc = newGoConfig()
