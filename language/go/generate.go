@@ -639,7 +639,7 @@ func (g *generator) generateProto(mode proto.Mode, targets []protoTarget, import
 		}
 		var combinedImports platformStringsBuilder
 		for _, target := range targets {
-			builtImports := filterPlatforms(target.imports.build(), gc.platforms)
+			builtImports := target.imports.build()
 			// handle Generics
 			for _, genericString := range builtImports.Generic {
 				// if the generic string is not in the set of generic src strings, add it
