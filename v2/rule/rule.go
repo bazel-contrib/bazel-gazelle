@@ -342,23 +342,16 @@ func (f *File) Sync() {
 		f.syntaxModified = false
 		structuralChange = true
 	}
-	var loadIndexes, ruleIndexes map[bzl.Expr]int
-	refreshIndex := func(s *stmt, statements []bzl.Expr, indexes *map[bzl.Expr]int) {
-		if s.inserted || (s.index >= 0 && s.index < len(statements) && statements[s.index] == s.expr) {
-			return
-		}
-		if *indexes == nil {
-			*indexes = make(map[bzl.Expr]int, len(statements))
-			for i, expr := range statements {
-				(*indexes)[expr] = i
-			}
-		}
-		if i, ok := (*indexes)[s.expr]; ok {
-			s.index = i
-		}
-	}
+	loadsRefreshed := false
 	for _, s := range f.Loads {
-		refreshIndex(&s.stmt, f.File.Stmt, &loadIndexes)
+		if !loadsRefreshed && !stmtIndexMatches(&s.stmt, f.File.Stmt) {
+			wrappers := make([]*stmt, len(f.Loads))
+			for i, load := range f.Loads {
+				wrappers[i] = &load.stmt
+			}
+			refreshStmtIndexes(wrappers, f.File.Stmt)
+			loadsRefreshed = true
+		}
 		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
 			f.modified = true
 		}
@@ -370,11 +363,17 @@ func (f *File) Sync() {
 	ruleStatements := f.File.Stmt
 	if f.function != nil {
 		ruleStatements = f.function.stmt.Body
-	} else {
-		ruleIndexes = loadIndexes
 	}
+	rulesRefreshed := false
 	for _, s := range f.Rules {
-		refreshIndex(&s.stmt, ruleStatements, &ruleIndexes)
+		if !rulesRefreshed && !stmtIndexMatches(&s.stmt, ruleStatements) {
+			wrappers := make([]*stmt, len(f.Rules))
+			for i, r := range f.Rules {
+				wrappers[i] = &r.stmt
+			}
+			refreshStmtIndexes(wrappers, ruleStatements)
+			rulesRefreshed = true
+		}
 		if s.commentsUpdated || s.updated || s.deleted || s.inserted {
 			f.modified = true
 		}
@@ -443,6 +442,26 @@ func (f *File) Sync() {
 		if !f.function.inserted {
 			f.File.Stmt = append(f.File.Stmt, f.function.stmt)
 			f.function.inserted = true
+		}
+	}
+}
+
+func stmtIndexMatches(s *stmt, statements []bzl.Expr) bool {
+	return s.inserted || (s.index >= 0 && s.index < len(statements) && statements[s.index] == s.expr)
+}
+
+// Shared AST nodes must match wrapper occurrences in scan order.
+func refreshStmtIndexes(wrappers []*stmt, statements []bzl.Expr) {
+	byExpr := make(map[bzl.Expr][]*stmt, len(wrappers))
+	for _, s := range wrappers {
+		if !s.inserted {
+			byExpr[s.expr] = append(byExpr[s.expr], s)
+		}
+	}
+	for i, expr := range statements {
+		if pending := byExpr[expr]; len(pending) > 0 {
+			pending[0].index = i
+			byExpr[expr] = pending[1:]
 		}
 	}
 }

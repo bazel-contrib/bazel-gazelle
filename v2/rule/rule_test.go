@@ -1114,3 +1114,24 @@ func TestSortedListMergeDetachesBackingSlice(t *testing.T) {
 		t.Fatalf("editing merged list reordered the original: first = %q", got)
 	}
 }
+
+func TestSyncMatchesDuplicateOccurrencesAfterDirectEdits(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte("report()\nfilegroup(name = \"settings\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.File.Stmt = append([]bzl.Expr{f.File.Stmt[1]}, f.File.Stmt...)
+	f = ScanAST("", f.File)
+	original := f.Rules[2]
+	f.File.Stmt = append([]bzl.Expr{
+		&bzl.CommentBlock{Comments: bzl.Comments{After: []bzl.Comment{{Token: "# license"}}}},
+		&bzl.StringExpr{Value: "Package documentation"},
+	}, f.File.Stmt...)
+	f.MarkModified()
+	f.Sync()
+	original.Delete()
+	got := string(f.Format())
+	if strings.Count(got, `name = "settings"`) != 1 || strings.Index(got, "filegroup(") > strings.Index(got, "report(") {
+		t.Fatalf("deleted the moved occurrence instead of the original: %s", got)
+	}
+}
