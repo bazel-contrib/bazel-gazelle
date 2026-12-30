@@ -17,7 +17,6 @@ import (
 const (
 	atFDCWD                = -100
 	defaultOpenWalkDirFDs  = 512
-	minOpenWalkDirFDs      = 256
 	maxOpenWalkDirFDsCap   = 8192
 	walkFDParentReserveCap = 256
 )
@@ -27,11 +26,13 @@ var (
 	walkFDBudgetOnce    sync.Once
 	walkFDBudget        int32 = defaultOpenWalkDirFDs
 	walkFDPrefetchLimit int32 = defaultOpenWalkDirFDs - walkFDParentReserveCap
+	walkReadSlots       chan struct{}
 )
 
 func initWalkFDBudget() {
 	walkFDBudgetOnce.Do(func() {
 		var rl syscall.Rlimit
+		readLimit := defaultOpenWalkDirFDs
 		if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err == nil && rl.Cur > 0 {
 			b := rl.Cur / 4
 			if b < 1 {
@@ -40,12 +41,14 @@ func initWalkFDBudget() {
 				b = maxOpenWalkDirFDsCap
 			}
 			walkFDBudget = int32(b)
+			readLimit = max(1, min(defaultOpenWalkDirFDs, (int(min(rl.Cur, 1<<20))-int(walkFDBudget)-16)/2))
 		}
 		reserve := walkFDBudget / 2
 		if reserve > walkFDParentReserveCap {
 			reserve = walkFDParentReserveCap
 		}
 		walkFDPrefetchLimit = walkFDBudget - reserve
+		walkReadSlots = make(chan struct{}, readLimit)
 	})
 }
 
@@ -85,13 +88,7 @@ var (
 
 func limitWalkReadWorkers(workers int) int {
 	initWalkFDBudget()
-	var rl syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl); err != nil || rl.Cur >= 1<<20 {
-		return workers
-	}
-	// Reserve retained parents and foreground/runtime descriptors before opening.
-	available := int(rl.Cur) - int(walkFDBudget) - 16
-	return max(1, min(workers, available/2))
+	return min(workers, cap(walkReadSlots))
 }
 
 func readDirFD(file *os.File) ([]fs.DirEntry, error) {
@@ -162,6 +159,12 @@ func readFileAt(dirfd int, fullPath, name string) ([]byte, error) {
 // full path from the root. When keepFD is true and open directory FDs are
 // within budget, the open FD is returned as a refcounted handle.
 func readDirAndBuildFileAt(parentFD *dirFDHandle, openName, dir string, wc *walkConfig, readBuildFilesDir, pkg string, keepFD bool) ([]fs.DirEntry, *rule.File, *dirFDHandle, error, error) {
+	initWalkFDBudget()
+	// Canceled walks can leave background reads running in older caches.
+	// Their active descriptors share this allowance with subsequent walks.
+	walkReadSlots <- struct{}{}
+	defer func() { <-walkReadSlots }()
+
 	if readBuildFilesDir != "" {
 		entries, dirErr := os.ReadDir(dir)
 		bf, bfErr := loadBuildFile(wc, readBuildFilesDir, pkg, dir, entries)

@@ -28,8 +28,9 @@ type DirInfo struct {
 	// config is the configuration used by Configurer. We may precompute this
 	// before Configure is called to parallelize directory traversal without
 	// visiting excluded subdirectories.
-	config                    *walkConfig
-	ancestorErr, excludedSelf bool
+	config *walkConfig
+	// lookupSafe includes this directory and every loaded ancestor.
+	lookupSafe bool
 }
 
 // load reads directory info for rel, a slash-separated path relative to
@@ -53,7 +54,7 @@ func (c *Cache) load(rel string) (DirInfo, error) {
 }
 
 func (c *Cache) loadWithParent(rel string, parentFD *dirFDHandle, openName string, keepFD bool) (DirInfo, *dirFDHandle, error) {
-	var info DirInfo
+	info := DirInfo{lookupSafe: true}
 	var errs []error
 	dir := filepath.Join(c.rootConfig.RepoRoot, rel)
 
@@ -66,8 +67,7 @@ func (c *Cache) loadWithParent(rel string, parentFD *dirFDHandle, openName strin
 			parentRel = ""
 		}
 		parentInfo, parentErr := c.getLoaded(parentRel)
-		info.ancestorErr = parentErr != nil || parentInfo.ancestorErr
-		info.excludedSelf = parentInfo.excludedSelf || parentInfo.config.isExcludedDir(rel)
+		info.lookupSafe = parentErr == nil && parentInfo.lookupSafe
 		parentConfig = parentInfo.config
 	}
 
@@ -91,7 +91,7 @@ func (c *Cache) loadWithParent(rel string, parentFD *dirFDHandle, openName strin
 
 	info.config = configureForWalk(parentConfig, rel, info.File)
 	if info.config.isExcludedDir(rel) {
-		info.excludedSelf = true
+		info.lookupSafe = false
 		// Build file excludes the current directory. Ignore contents.
 		entries = nil
 	}
@@ -119,7 +119,9 @@ func (c *Cache) loadWithParent(rel string, parentFD *dirFDHandle, openName strin
 	info.Subdirs = slices.Clip(info.Subdirs)
 	info.GenFiles = slices.Clip(info.GenFiles)
 
-	return info, handle, errors.Join(errs...)
+	err := errors.Join(errs...)
+	info.lookupSafe = info.lookupSafe && err == nil
+	return info, handle, err
 }
 
 // expandDirectiveFiles scans f.Directives for "directive_file" entries, loads
