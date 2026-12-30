@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	gzflag "github.com/bazel-contrib/bazel-gazelle/v2/flag"
@@ -62,6 +63,8 @@ type walkConfig struct {
 	// must be copied before it is modified.
 	literalExcludes     map[string]struct{}
 	globExcludes        []string
+	excludeMatcher      *globMatcher
+	followMatcher       *globMatcher
 	ignore              bool
 	follow              []string
 	validBuildFileNames []string // to be copied to config.Config
@@ -102,11 +105,11 @@ func (wc *walkConfig) isExcludedByPattern(p string) bool {
 	if _, ok := wc.literalExcludes[p]; ok {
 		return true
 	}
-	return matchAnyGlob(wc.globExcludes, p)
+	return wc.excludeMatcher.match(p)
 }
 
 func (wc *walkConfig) shouldFollow(p string) bool {
-	return matchAnyGlob(wc.follow, p)
+	return wc.followMatcher.match(p)
 }
 
 var _ config.Configurer = (*Configurer)(nil)
@@ -184,6 +187,7 @@ func configureForWalk(parent *walkConfig, rel string, f *rule.File) *walkConfig 
 	wc := parent.clone()
 	wc.ignore = false
 	var excludes []string
+	followsAdded := false
 
 	if f != nil {
 		for _, d := range f.Directives {
@@ -213,6 +217,7 @@ func configureForWalk(parent *walkConfig, rel string, f *rule.File) *walkConfig 
 					continue
 				}
 				wc.follow = append(wc.follow, path.Join(rel, d.Value))
+				followsAdded = true
 			case "ignore":
 				if d.Value != "" {
 					log.Printf("the ignore directive does not take any arguments. Did you mean to use gazelle:exclude instead? in //%s '# gazelle:ignore %s'", f.Pkg, d.Value)
@@ -222,6 +227,9 @@ func configureForWalk(parent *walkConfig, rel string, f *rule.File) *walkConfig 
 		}
 	}
 
+	if followsAdded {
+		wc.followMatcher = newGlobMatcher(wc.follow)
+	}
 	wc.addExcludes(excludes)
 
 	return wc
@@ -356,6 +364,7 @@ func checkPathMatchPattern(pattern string) error {
 // without glob metacharacters or escapes by string equality, so these are
 // stored in a set instead of being matched one by one.
 func (wc *walkConfig) addExcludes(patterns []string) {
+	before := len(wc.globExcludes)
 	var literals map[string]struct{}
 	for _, p := range patterns {
 		if strings.ContainsAny(p, `*?[]{}\`) {
@@ -370,11 +379,181 @@ func (wc *walkConfig) addExcludes(patterns []string) {
 		}
 		literals[p] = struct{}{}
 	}
+	if len(wc.globExcludes) != before {
+		wc.excludeMatcher = newGlobMatcher(wc.globExcludes)
+	}
+}
+
+type fallbackGlob struct {
+	pattern  string
+	prefix   string
+	contains string
+	noSlash  bool
+}
+
+type globMatcher struct {
+	patterns         []string
+	exactPaths       map[string]struct{}
+	exactBasenames   map[string]struct{}
+	basenameSuffixes []string
+	basenamePrefixes []string
+	pathSegments     []string
+	basenameGlobs    []string
+	fallbackGlobs    []fallbackGlob
+}
+
+func newGlobMatcher(patterns []string) *globMatcher {
+	if len(patterns) == 0 {
+		return nil
+	}
+	m := &globMatcher{patterns: slices.Clone(patterns)}
+	for _, x := range patterns {
+		if !utf8.ValidString(x) {
+			m.fallbackGlobs = append(m.fallbackGlobs, fallbackGlob{pattern: x})
+			continue
+		}
+		if !strings.ContainsAny(x, "*?[{\\") {
+			if m.exactPaths == nil {
+				m.exactPaths = make(map[string]struct{})
+			}
+			m.exactPaths[x] = struct{}{}
+			continue
+		}
+		if strings.HasPrefix(x, "**/") && strings.HasSuffix(x, "/**") && len(x) > 6 {
+			seg := x[3 : len(x)-3]
+			if !strings.ContainsAny(seg, "/*?[{\\") {
+				m.pathSegments = append(m.pathSegments, seg)
+				continue
+			}
+		}
+		if strings.HasPrefix(x, "**/") && x[3:] != "" && !strings.ContainsAny(x[3:], "/[{\\") {
+			basePat := x[3:]
+			switch {
+			case !strings.ContainsAny(basePat, "*?"):
+				if m.exactBasenames == nil {
+					m.exactBasenames = make(map[string]struct{})
+				}
+				m.exactBasenames[basePat] = struct{}{}
+			case strings.HasPrefix(basePat, "*") && len(basePat) > 1 && !strings.ContainsAny(basePat[1:], "*?"):
+				m.basenameSuffixes = append(m.basenameSuffixes, basePat[1:])
+			case strings.HasSuffix(basePat, "*") && len(basePat) > 1 && !strings.ContainsAny(basePat[:len(basePat)-1], "*?"):
+				m.basenamePrefixes = append(m.basenamePrefixes, basePat[:len(basePat)-1])
+			default:
+				m.basenameGlobs = append(m.basenameGlobs, basePat)
+			}
+			continue
+		}
+		fg := fallbackGlob{pattern: x}
+		if idx := strings.IndexAny(x, "*?[{\\"); idx > 0 {
+			pre := x[:idx]
+			// doublestar "dir/**" also matches "dir" itself, so strip the slash before "**".
+			if strings.HasSuffix(pre, "/") && strings.HasPrefix(x[idx:], "**") {
+				pre = pre[:len(pre)-1]
+			}
+			fg.prefix = pre
+		}
+		if !strings.ContainsAny(x, "/{[\\") && !strings.Contains(x, "**") {
+			fg.noSlash = true
+		} else if strings.HasPrefix(x, "**/") && strings.HasSuffix(x, "/*") && len(x) > 5 {
+			mid := x[3 : len(x)-2]
+			if !strings.ContainsAny(mid, "*?[{\\") {
+				fg.contains = mid + "/"
+			}
+		}
+		m.fallbackGlobs = append(m.fallbackGlobs, fg)
+	}
+	return m
+}
+
+func (m *globMatcher) match(p string) bool {
+	if m == nil {
+		return false
+	}
+	if !utf8.ValidString(p) {
+		return matchAnyGlob(m.patterns, p)
+	}
+	if len(m.exactPaths) > 0 {
+		if _, ok := m.exactPaths[p]; ok {
+			return true
+		}
+	}
+	base := p
+	if slash := strings.LastIndexByte(p, '/'); slash >= 0 {
+		base = p[slash+1:]
+	}
+	if len(m.exactBasenames) > 0 {
+		if _, ok := m.exactBasenames[base]; ok {
+			return true
+		}
+	}
+	for _, s := range m.basenameSuffixes {
+		if strings.HasSuffix(base, s) {
+			return true
+		}
+	}
+	for _, pre := range m.basenamePrefixes {
+		if strings.HasPrefix(base, pre) {
+			return true
+		}
+	}
+	for _, seg := range m.pathSegments {
+		if hasPathSegment(p, seg) {
+			return true
+		}
+	}
+	if p != "" {
+		for _, pat := range m.basenameGlobs {
+			if doublestar.MatchUnvalidated(pat, base) {
+				return true
+			}
+		}
+	}
+	hasSlash := strings.IndexByte(p, '/') >= 0
+	for _, fg := range m.fallbackGlobs {
+		if fg.noSlash && hasSlash {
+			continue
+		}
+		if fg.prefix != "" && !strings.HasPrefix(p, fg.prefix) {
+			continue
+		}
+		if fg.contains != "" && !strings.Contains(p, fg.contains) {
+			continue
+		}
+		if doublestar.MatchUnvalidated(fg.pattern, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPathSegment(p, seg string) bool {
+	for offset := 0; ; {
+		idx := strings.Index(p[offset:], seg)
+		if idx < 0 {
+			return false
+		}
+		i := offset + idx
+		if (i == 0 || p[i-1] == '/') && (i+len(seg) == len(p) || p[i+len(seg)] == '/') {
+			return true
+		}
+		offset = i + 1
+	}
 }
 
 func matchAnyGlob(patterns []string, path string) bool {
+	if len(patterns) == 0 {
+		return false
+	}
+	baseStart := strings.LastIndexByte(path, '/') + 1
 	for _, x := range patterns {
-		if doublestar.MatchUnvalidated(x, path) {
+		candidate := path
+		// Match simple **/basename patterns without backtracking over ancestors.
+		// Classes, alternatives and escapes retain the full matcher semantics.
+		if baseStart > 0 && strings.HasPrefix(x, "**/") && x[3:] != "" && !strings.ContainsAny(x[3:], "/[{\\") {
+			x = x[3:]
+			candidate = path[baseStart:]
+		}
+		if doublestar.MatchUnvalidated(x, candidate) {
 			return true
 		}
 	}

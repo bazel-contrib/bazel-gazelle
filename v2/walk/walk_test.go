@@ -1263,3 +1263,44 @@ func BenchmarkWalk(b *testing.B) {
 		}
 	}
 }
+
+func TestGetDirInfoMalformedBuildIsConsistent(t *testing.T) {
+	dir, cleanup := testtools.CreateFiles(t, []testtools.FileSpec{
+		{Path: "p/BUILD.bazel", Content: "filegroup("},
+		{Path: "p/kept.go", Content: "package p"},
+	})
+	defer cleanup()
+	c, _ := testConfig(t, dir)
+	cache := walk.NewCache(c)
+	for i := 0; i < 2; i++ {
+		info, err := cache.GetDirInfo("p")
+		if err == nil {
+			t.Fatal("expected parse error")
+		}
+		if len(info.RegularFiles) != 0 {
+			t.Fatalf("call %d returned %v", i, info.RegularFiles)
+		}
+	}
+}
+
+func TestWalkLargeDirectory(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 1100; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, _ := testConfig(t, dir)
+	info, err := walk.NewCache(c).GetDirInfo("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.RegularFiles) != 1100 {
+		t.Fatalf("got %d files", len(info.RegularFiles))
+	}
+	for i, name := range info.RegularFiles {
+		if name != fmt.Sprintf("f%04d", i) {
+			t.Fatalf("entry %d = %s", i, name)
+		}
+	}
+}

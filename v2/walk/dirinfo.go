@@ -3,9 +3,9 @@ package walk
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 
@@ -29,6 +29,8 @@ type DirInfo struct {
 	// before Configure is called to parallelize directory traversal without
 	// visiting excluded subdirectories.
 	config *walkConfig
+	// lookupSafe includes this directory and every loaded ancestor.
+	lookupSafe bool
 }
 
 // load reads directory info for rel, a slash-separated path relative to
@@ -44,14 +46,17 @@ type DirInfo struct {
 // directory's build file contains a syntax error, the contents of the
 // directory are still returned.
 func (c *Cache) load(rel string) (DirInfo, error) {
-	var info DirInfo
-	var errs []error
-	var err error
-	dir := filepath.Join(c.rootConfig.RepoRoot, rel)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		errs = append(errs, err)
+	info, handle, err := c.loadWithParent(rel, nil, "", false)
+	if handle != nil {
+		handle.release()
 	}
+	return info, err
+}
+
+func (c *Cache) loadWithParent(rel string, parentFD *dirFDHandle, openName string, keepFD bool) (DirInfo, *dirFDHandle, error) {
+	info := DirInfo{lookupSafe: true}
+	var errs []error
+	dir := filepath.Join(c.rootConfig.RepoRoot, rel)
 
 	var parentConfig *walkConfig
 	if rel == "" {
@@ -61,13 +66,18 @@ func (c *Cache) load(rel string) (DirInfo, error) {
 		if parentRel == "." {
 			parentRel = ""
 		}
-		parentInfo, _ := c.getLoaded(parentRel)
+		parentInfo, parentErr := c.getLoaded(parentRel)
+		info.lookupSafe = parentErr == nil && parentInfo.lookupSafe
 		parentConfig = parentInfo.config
 	}
 
-	info.File, err = loadBuildFile(parentConfig, c.rootConfig.ReadBuildFilesDir, rel, dir, entries)
-	if err != nil {
-		errs = append(errs, err)
+	entries, buildFile, handle, dirErr, buildErr := readDirAndBuildFileAt(parentFD, openName, dir, parentConfig, c.rootConfig.ReadBuildFilesDir, rel, keepFD)
+	info.File = buildFile
+	if dirErr != nil {
+		errs = append(errs, dirErr)
+	}
+	if buildErr != nil {
+		errs = append(errs, buildErr)
 	}
 
 	// Expand directive_file directives before configureForWalk so that
@@ -81,12 +91,17 @@ func (c *Cache) load(rel string) (DirInfo, error) {
 
 	info.config = configureForWalk(parentConfig, rel, info.File)
 	if info.config.isExcludedDir(rel) {
+		info.lookupSafe = false
 		// Build file excludes the current directory. Ignore contents.
 		entries = nil
 	}
 
 	for _, e := range entries {
-		entryRel := path.Join(rel, e.Name())
+		// rel is clean, and directory entry names cannot contain '/'.
+		entryRel := e.Name()
+		if rel != "" && rel != "." {
+			entryRel = rel + "/" + entryRel
+		}
 		e = maybeResolveSymlink(info.config, dir, entryRel, e)
 		if e.IsDir() && !info.config.isExcludedDir(entryRel) {
 			info.Subdirs = append(info.Subdirs, e.Name())
@@ -104,7 +119,9 @@ func (c *Cache) load(rel string) (DirInfo, error) {
 	info.Subdirs = slices.Clip(info.Subdirs)
 	info.GenFiles = slices.Clip(info.GenFiles)
 
-	return info, errors.Join(errs...)
+	err := errors.Join(errs...)
+	info.lookupSafe = info.lookupSafe && err == nil
+	return info, handle, err
 }
 
 // expandDirectiveFiles scans f.Directives for "directive_file" entries, loads
@@ -163,43 +180,103 @@ func expandDirectiveFiles(f *rule.File, repoRoot string) error {
 // populateCache should only be called when recursion is enabled. It avoids
 // traversing excluded subdirectories.
 func (w *walker) populateCache(mode Mode) {
-	// sem is a semaphore.
-	//
-	// Acquiring the semaphore by sending struct{}{} grants permission to spawn
-	// goroutine to visit a subdirectory.
-	//
-	// Each goroutine releases the semaphore for itself before acquiring it again
-	// for each child. This prevents a deadlock that could occur for a deeply
-	// nested series of directories.
-	sem := make(chan struct{}, 6)
-	var wg sync.WaitGroup
-
-	var visit func(string)
-	visit = func(rel string) {
-		info, err := w.cache.get(rel)
-		<-sem // release semaphore for self
-		if err != nil {
-			return
-		}
-
-		for _, subdir := range info.Subdirs {
-			subdirRel := path.Join(rel, subdir)
-
-			// Navigate to the subdirectory if it should be visited.
-			if w.shouldVisit(mode, subdirRel, true) {
-				sem <- struct{}{} // acquire semaphore for child
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					visit(subdirRel)
-				}()
-			}
-		}
+	numWorkers := runtime.GOMAXPROCS(0) * 2
+	if numWorkers < 6 {
+		numWorkers = 6
 	}
+	numWorkers = limitWalkReadWorkers(numWorkers)
+	type task struct {
+		rel          string
+		baseName     string
+		parentFD     *dirFDHandle
+		updateParent bool
+	}
+	var (
+		mu      sync.Mutex
+		cond    = sync.NewCond(&mu)
+		stack   = []task{{rel: "", updateParent: false}}
+		pending = 1
+	)
 
-	// Start the traversal at the root directory.
-	sem <- struct{}{}
-	visit("")
+	var wg sync.WaitGroup
+	wg.Add(numWorkers)
+	for range numWorkers {
+		go func() {
+			defer wg.Done()
+			for {
+				mu.Lock()
+				for len(stack) == 0 && pending > 0 {
+					cond.Wait()
+				}
+				if len(stack) == 0 {
+					mu.Unlock()
+					return
+				}
+				n := len(stack) - 1
+				t := stack[n]
+				stack[n] = task{}
+				stack = stack[:n]
+				mu.Unlock()
 
+				var dirH *dirFDHandle
+				info, err := w.cache.getWithLoader(t.rel, func(rel string) (DirInfo, error) {
+					var di DirInfo
+					var lerr error
+					di, dirH, lerr = w.cache.loadWithParent(rel, t.parentFD, t.baseName, true)
+					return di, lerr
+				})
+				if t.parentFD != nil {
+					t.parentFD.release()
+					t.parentFD = nil
+				}
+
+				added := 0
+				if err == nil {
+					shouldUpdate := w.shouldUpdate(mode, t.rel, t.updateParent)
+
+					if len(info.Subdirs) > 0 {
+						// Push children in reverse order so LIFO pops match Walk DFS order.
+						mu.Lock()
+						for i := len(info.Subdirs) - 1; i >= 0; i-- {
+							sub := info.Subdirs[i]
+							subdirRel := path.Join(t.rel, sub)
+							if w.shouldVisit(mode, subdirRel, shouldUpdate) {
+								if dirH != nil {
+									dirH.acquire()
+								}
+								stack = append(stack, task{
+									rel:          subdirRel,
+									baseName:     sub,
+									parentFD:     dirH,
+									updateParent: shouldUpdate,
+								})
+								added++
+							}
+						}
+						pending += added - 1
+						if pending == 0 {
+							cond.Broadcast()
+						} else if added == 1 {
+							cond.Signal()
+						} else if added > 1 {
+							cond.Broadcast()
+						}
+						mu.Unlock()
+					}
+				}
+				if dirH != nil {
+					dirH.release()
+				}
+				if err != nil || len(info.Subdirs) == 0 {
+					mu.Lock()
+					pending--
+					if pending == 0 {
+						cond.Broadcast()
+					}
+					mu.Unlock()
+				}
+			}
+		}()
+	}
 	wg.Wait()
 }
