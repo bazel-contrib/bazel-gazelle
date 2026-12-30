@@ -312,11 +312,6 @@ func (ucr *updateConfigurer) Configure(ctx context.Context, args config.Configur
 	return nil
 }
 
-type mappedEmptyRule struct {
-	name string
-	kind config.MappedKind
-}
-
 // visitRecord stores information about a directory visited with
 // packages.Walk.
 type visitRecord struct {
@@ -341,7 +336,7 @@ type visitRecord struct {
 	// mappedKinds are mapped kinds used during this visit.
 	mappedKinds    []config.MappedKind
 	mappedKindInfo map[string]rule.KindInfo
-	emptyKindLoads []mappedEmptyRule
+	emptyKindLoads []config.MappedKind
 
 	// aliasedKinds maps wrapper macro names to the kind they wrap, with
 	// map_kind replacements already applied. See resolveAliasMap.
@@ -569,7 +564,7 @@ func Run(
 		var (
 			mappedKinds    []config.MappedKind
 			mappedKindInfo = make(map[string]rule.KindInfo)
-			emptyKindLoads []mappedEmptyRule
+			emptyKindLoads []config.MappedKind
 		)
 		// We apply map_kind to all rules, including pre-existing ones.
 		var allRules []*rule.Rule
@@ -624,7 +619,7 @@ func Run(
 		for _, r := range empty {
 			if repl, ok := c.KindMap[r.Kind()]; ok {
 				mappedKindInfo[repl.KindName] = kinds[r.Kind()]
-				emptyKindLoads = append(emptyKindLoads, mappedEmptyRule{name: r.Name(), kind: repl})
+				emptyKindLoads = append(emptyKindLoads, repl)
 				mrslv.MappedKind(rel, repl)
 				r.SetKind(repl.KindName)
 			}
@@ -757,12 +752,11 @@ func Run(
 		fileLoadFixer := loadFixer
 		if len(v.loads) > 0 || len(v.mappedKinds) > 0 || len(v.emptyKindLoads) > 0 {
 			// Deletion candidates may add known symbols without overriding used loads.
-			var fileLoads []rule.LoadInfo
-			for _, candidate := range v.emptyKindLoads {
-				fileLoads = append(fileLoads, rule.LoadInfo{Name: candidate.kind.KindLoad, Symbols: []string{candidate.kind.KindName}})
+			fileLoads := append([]rule.LoadInfo(nil), loads...)
+			for _, mappedKind := range v.emptyKindLoads {
+				fileLoads = appendEmptyKindLoad(fileLoads, mappedKind)
 			}
-			fileLoads = append(append(fileLoads, loads...), v.loads...)
-			fileLoads = appendRetainedEmptyKindLoads(fileLoads, v.emptyKindLoads, v.file)
+			fileLoads = append(fileLoads, v.loads...)
 			if len(v.mappedKinds) > 0 {
 				fileLoads = applyKindMappings(v.mappedKinds, fileLoads)
 			}
@@ -1179,20 +1173,15 @@ func AddKindToLoadList(c *config.Config, loads []rule.LoadInfo, kind rule.KindIn
 	})
 }
 
-func appendRetainedEmptyKindLoads(loads []rule.LoadInfo, candidates []mappedEmptyRule, f *rule.File) []rule.LoadInfo {
-	if len(candidates) == 0 {
-		return loads
-	}
-	f.Sync()
-	for _, candidate := range candidates {
-		for _, r := range f.Rules {
-			if r.Name() == candidate.name && r.Kind() == candidate.kind.KindName {
-				loads = append(loads, rule.LoadInfo{Name: candidate.kind.KindLoad, Symbols: []string{candidate.kind.KindName}})
-				break
-			}
+// Cleanup mappings preserve catalog file order when adding symbols to known files.
+func appendEmptyKindLoad(loads []rule.LoadInfo, mappedKind config.MappedKind) []rule.LoadInfo {
+	for i, load := range loads {
+		if load.Name == mappedKind.KindLoad {
+			loads[i].Symbols = append(slices.Clone(load.Symbols), mappedKind.KindName)
+			return loads
 		}
 	}
-	return loads
+	return append(loads, rule.LoadInfo{Name: mappedKind.KindLoad, Symbols: []string{mappedKind.KindName}})
 }
 
 // applyKindMappings returns a copy of LoadInfo that includes c.KindMap.

@@ -278,6 +278,49 @@ wrapped(name = "retained")  # keep
 	}
 }
 
+type collidingRetainedMappingTestLanguage struct{}
+
+func (collidingRetainedMappingTestLanguage) Name() string { return "colliding_retained_mapping_test" }
+func (collidingRetainedMappingTestLanguage) Kinds() []rule.KindInfo {
+	return []rule.KindInfo{
+		{Name: "source_library", NonEmptyAttrs: map[string]bool{"srcs": true}},
+		{Name: "source_test", NonEmptyAttrs: map[string]bool{"srcs": true}},
+		{Name: "library_helper", LoadedFrom: label.New("", "", "lib.bzl")},
+		{Name: "component", LoadedFrom: label.New("", "", "test.bzl")},
+	}
+}
+func (collidingRetainedMappingTestLanguage) Generate(context.Context, language.GenerateArgs) (language.GenerateResult, error) {
+	return language.GenerateResult{Empty: []*rule.Rule{rule.NewRule("source_library", "smoke")}}, nil
+}
+
+func TestEmptyMappingDoesNotChangeKeptRuleLoad(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const content = `load("//:test.bzl", "component")
+# gazelle:map_kind source_library component //:lib.bzl
+# gazelle:map_kind source_test component //:test.bzl
+component(name = "smoke", srcs = ["//:shared_test.go"])  # keep
+`
+	file := filepath.Join(dir, "BUILD.bazel")
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := Run(t.Context(), []language.Language{collidingRetainedMappingTestLanguage{}}, dir, []string{"-strict"}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(got), `load("//:test.bzl", "component")`) || strings.Contains(string(got), `load("//:lib.bzl"`) {
+			t.Fatalf("cleanup mapping changed the kept test's load: %s", got)
+		}
+	}
+}
+
 type changingLoadsTestLanguage struct {
 	paths    []string
 	generate bool
