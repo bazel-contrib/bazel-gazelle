@@ -208,3 +208,11 @@ The two arguments are a prefix to remove from the import path and a prefix to ad
 Gazelle is compatible with supported releases of Go, per the [Go Release Policy](https://golang.org/doc/devel/release.html#policy). The Go Team officially supports the current and previous minor releases. Older releases are not supported and don't receive bug fixes or security updates.
 
 Gazelle may use language and library features from the oldest supported release.
+
+### Patched module sources for Go tooling
+
+Set `go_deps.config(generate_mod_tidy_config = True)` and import
+`bazel_gazelle_go_mod_tidy_config` with `use_repo` to expose `modules.json`.
+The manifest records each patched module's path, selected version, replacement,
+and fully patched source directory. Its absolute directories belong to the
+current output base; regenerate the manifest when the output base changes.

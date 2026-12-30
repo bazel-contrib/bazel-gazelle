@@ -47,7 +47,24 @@ _SHARED_REPOS = [
     "google.golang.org/protobuf",
 ]
 
-def go_deps_impl(module_ctx):
+def _go_mod_tidy_config_impl(ctx):  # type: (repository_ctx) -> None
+    modules = []
+    for marker, encoded in ctx.attr.modules.items():
+        module = json.decode(encoded)
+        module["dir"] = str(ctx.path(marker).dirname.dirname)
+        modules.append(module)
+
+    # Bazel 7 paths contain UTF-8 bytes on Unix and Unicode characters on Windows.
+    ctx.file("modules.json", json.encode_indent(modules), legacy_utf8 = ctx.os.name.startswith("windows"))
+    ctx.file("BUILD.bazel", "exports_files(['modules.json'])\n")
+
+_go_mod_tidy_config = repository_rule(
+    implementation = _go_mod_tidy_config_impl,
+    attrs = {"modules": attr.label_keyed_string_dict()},
+    local = True,
+)
+
+def go_deps_impl(module_ctx):  # type: (module_ctx) -> Any
     module_ctx = _wrap_module_ctx_for_testability(module_ctx)
 
     # Identify the root module and process config and overrides.
@@ -265,6 +282,8 @@ def go_deps_impl(module_ctx):
     # Declare a go_repository for each selected Go module that is not provided
     # by a Bazel module. Repo name collisions were checked in
     # _check_for_version_conflict.
+    tidy_modules = {}
+    generate_mod_tidy_config = config_tag != None and config_tag.generate_mod_tidy_config
     for go_module in go_modules.values():
         if not _should_declare_go_repository(module_ctx, go_module):
             continue
@@ -308,7 +327,24 @@ def go_deps_impl(module_ctx):
             "build_file_generation": gazelle_attrs.build_file_generation,
             "build_extra_args": gazelle_attrs.build_extra_args,
         })
+        if generate_mod_tidy_config and (go_repository_args.get("patches") or go_repository_args.get("patch_cmds")):
+            go_repository_args["internal_only_do_not_use_generate_mod_tidy_config"] = True
+            tidy_modules["@{}//_bazel_go_mod_tidy:ROOT".format(go_module.repo_name)] = json.encode({
+                "path": go_module.importpath,
+                "version": go_module.pre_replace_version or go_module.version,
+                "replace": go_module.local_path or go_module.replace_path or go_module.importpath,
+                "replace_version": go_module.version if go_module.replace_path else None,
+            })
         module_ctx.declare_repo(go_repository, **go_repository_args)
+
+    if generate_mod_tidy_config:
+        module_ctx.declare_repo(
+            _go_mod_tidy_config,
+            name = "bazel_gazelle_go_mod_tidy_config",
+            modules = tidy_modules,
+        )
+        manifest_deps = direct_dev_deps if module_ctx.is_dev_dependency(config_tag) else direct_deps
+        manifest_deps.append("bazel_gazelle_go_mod_tidy_config")
 
     if "rules_proto" not in reserved_repo_names:
         # The BUILD files of Go modules may still load proto rules from
@@ -2064,6 +2100,7 @@ _config_tag = tag_class(
             and `SSL_CERT_FILE` are always taken from the host, from `go env` where Go manages them.
             """,
         ),
+        "generate_mod_tidy_config": attr.bool(doc = "Expose patched module source directories for Go module tooling."),
         "debug_mode": attr.bool(doc = "Whether or not to print stdout and stderr messages from gazelle", default = False),
         "version_selection": attr.string(
             doc = """\

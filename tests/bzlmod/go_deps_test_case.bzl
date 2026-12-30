@@ -148,13 +148,14 @@ def _parse_archive_override_tag(d):
         "patch_cmds": [],
     })
 
-def _parse_config_tag(d):
+def _parse_config_tag(d):  # type: (dict) -> struct
     return _apply_tag_defaults(d, {
         "checks": "warning",
         "check_direct_dependencies": "",
         "go_env": {},
         "go_env_inherit": [],
         "debug_mode": False,
+        "generate_mod_tidy_config": False,
         "version_selection": "slow_correct",
     })
 

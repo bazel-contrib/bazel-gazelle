@@ -1,0 +1,25 @@
+module(name = "gazelle_manifest_unicode_tests")
+
+bazel_dep(name = "gazelle", version = "")
+local_path_override(
+    module_name = "gazelle",
+    path = "../../..",
+)
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_go", version = "0.59.0", repo_name = "my_rules_go")
+
+go_sdk = use_extension("@my_rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.26.11")
+
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.config(
+    generate_mod_tidy_config = True,
+    version_selection = "fast_imprecise",
+)
+go_deps.from_file(go_mod = "//:go.mod")
+go_deps.module_override(
+    patch_cmds = ["echo 'const Patched = \"patched\"' >> fixture.go"],
+    path = "example.org/manifestfixture",
+)
+use_repo(go_deps, "bazel_gazelle_go_mod_tidy_config", "org_example_manifestfixture")

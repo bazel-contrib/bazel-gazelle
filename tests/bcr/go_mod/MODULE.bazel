@@ -5,7 +5,6 @@ module(
 # Declared first so its Xcode-aware C++ toolchain takes precedence over the
 # Bazel 7 builtin one, which fails on newer Xcode SDKs.
 bazel_dep(name = "apple_support", version = "2.11.0")
-
 bazel_dep(name = "gazelle", version = "")
 local_path_override(
     module_name = "gazelle",
@@ -35,6 +34,7 @@ bazel_dep(name = "circl", version = "1.3.8")
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.config(
     debug_mode = True,
+    generate_mod_tidy_config = True,
     go_env = {
         "GOPRIVATE": "example.com/*",
     },
@@ -159,6 +159,7 @@ go_deps.module(
 use_repo(
     go_deps,
     # Only used for testing.
+    "bazel_gazelle_go_mod_tidy_config",
     "bazel_gazelle_go_repository_config",
     "cc_mvdan_gofumpt",
     "co_honnef_go_tools",
