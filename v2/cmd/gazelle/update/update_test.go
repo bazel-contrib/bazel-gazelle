@@ -239,3 +239,108 @@ func (unusedMappingTestLanguage) Generate(_ context.Context, args language.Gener
 		Empty: []*rule.Rule{rule.NewRule("source_proto", "unused")},
 	}, nil
 }
+
+type retainedMappingTestLanguage struct{}
+
+func (retainedMappingTestLanguage) Name() string { return "retained_mapping_test" }
+func (retainedMappingTestLanguage) Kinds() []rule.KindInfo {
+	return []rule.KindInfo{
+		{Name: "source", NonEmptyAttrs: map[string]bool{"srcs": true}},
+		{Name: "wrapped", LoadedFrom: label.New("", "tools", "global.bzl")},
+	}
+}
+func (retainedMappingTestLanguage) Generate(context.Context, language.GenerateArgs) (language.GenerateResult, error) {
+	return language.GenerateResult{Empty: []*rule.Rule{rule.NewRule("source", "retained")}}, nil
+}
+
+func TestRetainedEmptyRuleKeepsMappedLoad(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const content = `# gazelle:map_kind source wrapped //tools:wrapper.bzl
+load("//tools:wrapper.bzl", "wrapped")
+wrapped(name = "retained")  # keep
+`
+	file := filepath.Join(dir, "BUILD.bazel")
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(t.Context(), []language.Language{retainedMappingTestLanguage{}}, dir, []string{"-strict"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `load("//tools:wrapper.bzl", "wrapped")`) || strings.Contains(string(got), "//tools:global.bzl") {
+		t.Fatalf("retained mapping lost its load: %s", got)
+	}
+}
+
+type changingLoadsTestLanguage struct {
+	paths    []string
+	generate bool
+}
+
+func (changingLoadsTestLanguage) Name() string { return "changing_loads_test" }
+func (changingLoadsTestLanguage) Kinds() []rule.KindInfo {
+	return []rule.KindInfo{{Name: "generated", NonEmptyAttrs: map[string]bool{"srcs": true}}}
+}
+func (l changingLoadsTestLanguage) Generate(_ context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
+	if args.Rel != "one" {
+		return language.GenerateResult{}, nil
+	}
+	var result language.GenerateResult
+	for _, path := range l.paths {
+		result.Loads = append(result.Loads, rule.LoadInfo{Name: path, Symbols: []string{"generated"}})
+	}
+	r := rule.NewRule("generated", "target")
+	if l.generate {
+		result.Gen = []*rule.Rule{r}
+	} else {
+		result.Empty = []*rule.Rule{r}
+	}
+	return result, nil
+}
+
+func TestGeneratedLoadCatalogTracksMovesAndRemoval(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "one"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "one", "BUILD.bazel")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, lang := range []changingLoadsTestLanguage{
+		{paths: []string{"//tools:old.bzl"}, generate: true},
+		{paths: []string{"//tools:old.bzl", "//tools:new.bzl"}, generate: true},
+		{paths: []string{"//tools:old.bzl", "//tools:new.bzl"}},
+	} {
+		if err := Run(t.Context(), []language.Language{lang}, dir, []string{"-r", "-strict"}); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch i {
+		case 0:
+			if !strings.Contains(string(content), `load("//tools:old.bzl", "generated")`) {
+				t.Fatalf("initial load missing: %s", content)
+			}
+		case 1:
+			if !strings.Contains(string(content), `load("//tools:new.bzl", "generated")`) || strings.Contains(string(content), "//tools:old.bzl") {
+				t.Fatalf("load was not moved: %s", content)
+			}
+		case 2:
+			if len(content) != 0 {
+				t.Fatalf("obsolete generated content remains: %s", content)
+			}
+		}
+	}
+}
