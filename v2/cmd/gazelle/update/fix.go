@@ -26,7 +26,10 @@ import (
 )
 
 func fixFile(c *config.Config, f *rule.File) error {
-	newContent := f.Format()
+	return fixFileWithContent(c, f, f.Format())
+}
+
+func fixFileWithContent(c *config.Config, f *rule.File, newContent []byte) error {
 	if bytes.Equal(f.Content, newContent) {
 		return nil
 	}

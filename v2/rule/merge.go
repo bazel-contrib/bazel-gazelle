@@ -54,13 +54,15 @@ func MergeRules(src, dst *Rule, mergeable map[string]bool, filename string) erro
 		if _, ok := src.attrs[key]; ok || !mergeable[key] || ShouldKeep(dstAttr.expr) {
 			continue
 		}
-		if mergedValue, err := mergeAttrValues(nil, &dstAttr); err != nil {
+		if mergedValue, changed, err := mergeAttrValues(nil, &dstAttr); err != nil {
 			start, end := dstAttr.expr.RHS.Span()
 			errs = append(errs, fmt.Errorf("%s:%d.%d-%d.%d: could not merge expression: %w", filename, start.Line, start.LineRune, end.Line, end.LineRune, err))
 		} else if mergedValue == nil {
 			dst.DelAttr(key)
 		} else {
+			wasUpdated := dst.updated
 			dst.SetAttr(key, mergedValue)
+			dst.updated = wasUpdated || changed
 		}
 	}
 
@@ -69,19 +71,45 @@ func MergeRules(src, dst *Rule, mergeable map[string]bool, filename string) erro
 		if dstAttr, ok := dst.attrs[key]; !ok {
 			dst.SetAttr(key, srcAttr.expr.RHS)
 		} else if mergeable[key] { // Defer the ShouldKeep check to mergeAttrValues
-			if mergedValue, err := mergeAttrValues(&srcAttr, &dstAttr); err != nil {
+			if mergedValue, changed, err := mergeAttrValues(&srcAttr, &dstAttr); err != nil {
 				start, end := dstAttr.expr.RHS.Span()
 				errs = append(errs, fmt.Errorf("%s:%d.%d-%d.%d: could not merge expression: %w", filename, start.Line, start.LineRune, end.Line, end.LineRune, err))
 			} else if mergedValue == nil {
 				dst.DelAttr(key)
 			} else {
+				wasUpdated := dst.updated
 				dst.SetAttr(key, mergedValue)
+				dst.updated = wasUpdated || changed
 			}
 		}
 	}
 
 	dst.private = src.private
 	return errors.Join(errs...)
+}
+
+func hasNoComments(c *bzl.Comments) bool {
+	return len(c.Before) == 0 && len(c.Suffix) == 0 && len(c.After) == 0
+}
+
+// scalarExprsIdentical reports whether equal scalar expressions src and dst
+// format identically so replacing dst does not dirty the rule.
+func scalarExprsIdentical(src, dst bzl.Expr) bool {
+	if !hasNoComments(src.Comment()) || !hasNoComments(dst.Comment()) {
+		return false
+	}
+	switch s := src.(type) {
+	case *bzl.StringExpr:
+		d, ok := dst.(*bzl.StringExpr)
+		return ok && !s.TripleQuote && !d.TripleQuote && s.Token == "" && (d.Token == "" || (len(d.Token) == len(d.Value)+2 && d.Token[0] == '"' && d.Token[len(d.Token)-1] == '"' && d.Token[1:len(d.Token)-1] == d.Value))
+	case *bzl.LiteralExpr:
+		_, ok := dst.(*bzl.LiteralExpr)
+		return ok
+	case *bzl.Ident:
+		_, ok := dst.(*bzl.Ident)
+		return ok
+	}
+	return false
 }
 
 func areScalarsAndEqual(x, y bzl.Expr) bool {
@@ -111,7 +139,8 @@ func areScalarsAndEqual(x, y bzl.Expr) bool {
 
 // mergeAttrValues combines information from src and dst and returns a merged
 // expression. dst may be modified during this process. The returned expression
-// may be different from dst when a structural change is needed.
+// may be different from dst when a structural change is needed. The boolean
+// reports formatting changes, including custom mergers whose effects are opaque.
 //
 // The following kinds of expressions are recognized.
 //
@@ -126,42 +155,52 @@ func areScalarsAndEqual(x, y bzl.Expr) bool {
 //
 // An error is returned if the expressions can't be merged, for example
 // because they are not in one of the above formats.
-func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, error) {
+func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, bool, error) {
+	changed := false
 	// Maintain a "noop" behavior when expression should be kept.
 	var mergedScalarDst bzl.Expr
 	if ShouldKeep(dstAttr.expr) {
 		mergedScalarDst = dstAttr.expr.RHS
 	}
 	if ShouldKeep(dstAttr.expr.RHS) {
-		return mergedScalarDst, nil
+		return mergedScalarDst, changed, nil
 	}
 	dst := dstAttr.expr.RHS
 	if srcAttr == nil && (dst == nil || isScalar(dst)) {
-		return mergedScalarDst, nil
+		return mergedScalarDst, changed, nil
 	}
 	if srcAttr != nil && isScalar(srcAttr.expr.RHS) {
 		// Check if the scalars are equal, in which case a keep comment is a noop.
 		// For scalars however, the keep comment is attributed to the entire AssignExpr instead of the RHS Expr, so we must remove it from there.
-		if areScalarsAndEqual(srcAttr.expr.RHS, dstAttr.expr.RHS) && RemoveNoopKeepComments {
-			dstAttr.expr.Comments = removeKeep(dstAttr.expr)
+		equal := areScalarsAndEqual(srcAttr.expr.RHS, dstAttr.expr.RHS)
+		keepRemoved := false
+		if equal && RemoveNoopKeepComments {
+			if mergedScalarDst != nil {
+				dstAttr.expr.Comments = removeKeep(dstAttr.expr)
+				keepRemoved = true
+				changed = true
+			}
 		} else if mergedScalarDst != nil {
-			return mergedScalarDst, nil
+			return mergedScalarDst, changed, nil
 		}
-		return srcAttr.expr.RHS, nil
+		if equal && !keepRemoved && scalarExprsIdentical(srcAttr.expr.RHS, dstAttr.expr.RHS) {
+			return srcAttr.expr.RHS, false, nil
+		}
+		return srcAttr.expr.RHS, true, nil
 	}
 
 	// Check ShouldKeep here instead of the beginning of the function to allow possibility for removing keep comments above.
 	if ShouldKeep(dstAttr.expr) {
-		return mergedScalarDst, nil
+		return mergedScalarDst, changed, nil
 	}
 
 	if _, ok := dstAttr.val.(Merger); srcAttr == nil && ok {
-		return nil, nil
+		return nil, changed, nil
 	}
 
 	if srcAttr != nil {
 		if srcMerger, ok := srcAttr.val.(Merger); ok {
-			return srcMerger.Merge(dst), nil
+			return srcMerger.Merge(dst), true, nil
 		}
 	}
 	var srcExprs platformStringsExprs
@@ -169,19 +208,22 @@ func mergeAttrValues(srcAttr, dstAttr *attrValue) (bzl.Expr, error) {
 	if srcAttr != nil {
 		srcExprs, err = extractPlatformStringsExprs(srcAttr.expr.RHS)
 		if err != nil {
-			return nil, err
+			return nil, changed, err
 		}
 	}
 
 	dstExprs, err := extractPlatformStringsExprs(dst)
 	if err != nil {
-		return nil, err
+		return nil, changed, err
 	}
+	unchanged := srcExprs.os == nil && srcExprs.arch == nil && srcExprs.platform == nil &&
+		dstExprs.os == nil && dstExprs.arch == nil && dstExprs.platform == nil &&
+		stringListMergeUnchanged(srcExprs.generic, dstExprs.generic)
 	mergedExprs, err := mergePlatformStringsExprs(srcExprs, dstExprs)
 	if err != nil {
-		return nil, err
+		return nil, changed, err
 	}
-	return makePlatformStringsExpr(mergedExprs), nil
+	return makePlatformStringsExpr(mergedExprs), !unchanged, nil
 }
 
 func mergePlatformStringsExprs(src, dst platformStringsExprs) (platformStringsExprs, error) {
@@ -229,23 +271,30 @@ func MergeList(srcExpr, dstExpr bzl.Expr) *bzl.ListExpr {
 		src = &bzl.ListExpr{List: []bzl.Expr{}}
 	}
 
+	if stringListMergeUnchanged(src, dst) {
+		return &bzl.ListExpr{
+			List:           append([]bzl.Expr(nil), dst.List...),
+			ForceMultiLine: dst.ForceMultiLine,
+		}
+	}
+
 	// Build a list of strings from the src list and keep matching strings
 	// in the dst list. This preserves comments. Also keep anything with
 	// a "# keep" comment, whether or not it's in the src list.
-	srcSet := make(map[string]bool)
+	srcSet := make(map[string]bool, len(src.List))
 	for _, v := range src.List {
 		if s := stringValue(v); s != "" {
 			srcSet[s] = true
 		}
 	}
 
-	var merged []bzl.Expr
-	kept := make(map[string]bool)
+	merged := make([]bzl.Expr, 0, len(dst.List))
+	kept := make(map[string]bool, len(dst.List))
 	keepComment := false
 	for _, v := range dst.List {
 		s := stringValue(v)
 		if keep := ShouldKeep(v); keep || srcSet[s] {
-			if srcSet[s] && RemoveNoopKeepComments {
+			if keep && srcSet[s] && RemoveNoopKeepComments {
 				*v.Comment() = removeKeep(v)
 			} else {
 				keepComment = keepComment || keep
@@ -268,10 +317,48 @@ func MergeList(srcExpr, dstExpr bzl.Expr) *bzl.ListExpr {
 	if len(merged) == 0 {
 		return nil
 	}
+	forceMultiLine := src.ForceMultiLine || dst.ForceMultiLine || keepComment
 	return &bzl.ListExpr{
 		List:           merged,
-		ForceMultiLine: src.ForceMultiLine || dst.ForceMultiLine || keepComment,
+		ForceMultiLine: forceMultiLine,
 	}
+}
+
+func stringListMergeUnchanged(src, dst *bzl.ListExpr) bool {
+	if src == nil || dst == nil || len(src.List) == 0 || len(src.List) != len(dst.List) ||
+		(src.ForceMultiLine && !dst.ForceMultiLine) || !hasNoComments(&dst.Comments) ||
+		!hasNoComments(&dst.End.Comments) || !isStringListSorted(dst.List) {
+		return false
+	}
+	for i, expr := range src.List {
+		s, srcOK := expr.(*bzl.StringExpr)
+		d, dstOK := dst.List[i].(*bzl.StringExpr)
+		if !srcOK || !dstOK || s.Value == "" || s.Value != d.Value || ShouldKeep(d) {
+			return false
+		}
+	}
+	return true
+}
+
+func isStringListSorted(list []bzl.Expr) bool {
+	if len(list) < 2 {
+		return true
+	}
+	prev, ok := list[0].(*bzl.StringExpr)
+	if !ok {
+		return true
+	}
+	for i := 1; i < len(list); i++ {
+		cur, ok := list[i].(*bzl.StringExpr)
+		if !ok {
+			return true
+		}
+		if compareStringExpr(prev, cur) > 0 {
+			return false
+		}
+		prev = cur
+	}
+	return true
 }
 
 // MergeDict merges two bzl.DictExpr, src and dst, where the keys are strings

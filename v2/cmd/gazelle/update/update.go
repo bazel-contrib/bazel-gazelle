@@ -34,6 +34,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/compat"
@@ -56,6 +58,9 @@ import (
 // update commands. This includes everything in config.Config, but it also
 // includes some additional fields that aren't relevant to other packages.
 type updateConfig struct {
+	jobs                   int
+	mode                   string
+	skipFormatUnchanged    bool
 	dirs                   []string
 	emit                   emitFunc
 	repos                  []repo.Repo
@@ -86,13 +91,15 @@ func getUpdateConfig(c *config.Config) *updateConfig {
 var _ config.Configurer = (*updateConfigurer)(nil)
 
 type updateConfigurer struct {
-	knownLanguages []string
-	mode           string
-	recurse        recurseMode
-	knownImports   []string
-	repoConfigPath string
-	cpuProfile     string
-	memProfile     string
+	jobs                int
+	skipFormatUnchanged bool
+	knownLanguages      []string
+	mode                string
+	recurse             recurseMode
+	knownImports        []string
+	repoConfigPath      string
+	cpuProfile          string
+	memProfile          string
 }
 
 type recurseMode int
@@ -143,6 +150,8 @@ func (f recurseFlag) IsBoolFlag() bool {
 }
 
 func (ucr *updateConfigurer) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config) {
+	fs.IntVar(&ucr.jobs, "jobs", 1, "maximum parallel BUILD formatting jobs; values above 1 require independent syntax trees")
+	fs.BoolVar(&ucr.skipFormatUnchanged, "skip_format_unchanged", os.Getenv("GAZELLE_SKIP_FORMAT_UNCHANGED") == "1", "skip formatting unmodified BUILD files; plugins that edit syntax trees directly must call File.MarkModified")
 	uc := &updateConfig{}
 	c.Exts[updateName] = uc
 
@@ -186,6 +195,12 @@ func (ucr *updateConfigurer) CheckFlags(fs *flag.FlagSet, c *config.Config) erro
 	}
 
 	var ok bool
+	if ucr.jobs < 1 {
+		return fmt.Errorf("jobs must be positive")
+	}
+	uc.jobs = ucr.jobs
+	uc.mode = ucr.mode
+	uc.skipFormatUnchanged = ucr.skipFormatUnchanged
 	uc.emit, ok = modeFromName[ucr.mode]
 	if !ok {
 		return fmt.Errorf("unrecognized emit mode: %q", ucr.mode)
@@ -740,14 +755,67 @@ func Run(
 	}
 
 	loadFixer := merger.NewLoadFixer(loads)
-	for _, v := range visits {
-		if len(v.mappedKinds) == 0 {
-			loadFixer.Fix(v.file)
-		} else {
-			merger.NewLoadFixer(applyKindMappings(v.mappedKinds, loads)).Fix(v.file)
+	fixers := make([]*merger.LoadFixer, len(visits))
+	fixerCache := make(map[string]*merger.LoadFixer)
+	for i, v := range visits {
+		fixers[i] = loadFixer
+		if len(v.mappedKinds) > 0 {
+			key := mappedKindsCacheKey(v.mappedKinds)
+			cached := fixerCache[key]
+			if cached == nil {
+				cached = merger.NewLoadFixer(applyKindMappings(v.mappedKinds, loads))
+				fixerCache[key] = cached
+			}
+			fixers[i] = cached
 		}
-		if err := uc.emit(v.c, v.file); err != nil {
-			if !errHandler.handle(nil, err) {
+	}
+	if uc.mode == "diff" || uc.mode == "fix" {
+		contents := make([][]byte, len(visits))
+		changed := make([]bool, len(visits))
+		var next atomic.Uint64
+		var wg sync.WaitGroup
+		workers := min(uc.jobs, len(visits))
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(visits) {
+						return
+					}
+					v := visits[i]
+					fixers[i].Fix(v.file)
+					if uc.skipFormatUnchanged && v.file.Content != nil && !v.file.IsModified() {
+						continue
+					}
+					content := v.file.Format()
+					if !bytes.Equal(content, v.file.Content) {
+						contents[i] = content
+						changed[i] = true
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		for i, v := range visits {
+			if !changed[i] {
+				continue
+			}
+			var err error
+			if uc.mode == "diff" {
+				err = diffFileWithContent(v.c, v.file, contents[i])
+			} else {
+				err = fixFileWithContent(v.c, v.file, contents[i])
+			}
+			if err != nil && !errHandler.handle(nil, err) {
+				return errHandler.exitError()
+			}
+		}
+	} else {
+		for i, v := range visits {
+			fixers[i].Fix(v.file)
+			if err := uc.emit(v.c, v.file); err != nil && !errHandler.handle(nil, err) {
 				return errHandler.exitError()
 			}
 		}
@@ -1273,4 +1341,23 @@ func filterLanguages(c *config.Config, langs []compat.CompleteLanguage) iter.Seq
 			}
 		}
 	}
+}
+
+func mappedKindsCacheKey(mappedKinds []config.MappedKind) string {
+	if len(mappedKinds) == 1 {
+		mk := mappedKinds[0]
+		return mk.FromKind + "\x00" + mk.KindName + "\x00" + mk.KindLoad
+	}
+	var b strings.Builder
+	for i, mk := range mappedKinds {
+		if i > 0 {
+			b.WriteByte('\x01')
+		}
+		b.WriteString(mk.FromKind)
+		b.WriteByte('\x00')
+		b.WriteString(mk.KindName)
+		b.WriteByte('\x00')
+		b.WriteString(mk.KindLoad)
+	}
+	return b.String()
 }

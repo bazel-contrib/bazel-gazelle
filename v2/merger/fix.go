@@ -74,91 +74,227 @@ func (fixer *LoadFixer) Fix(f *rule.File) {
 	// since these may be changed. Keep track of symbols loaded from unknown
 	// files; we will not add loads for these.
 	var loads []*rule.Load
-	assignedSymbols := make(map[string]bool)
-	otherLoadedKinds := make(map[string]bool)
+	var assignedSymbols map[string]bool
+	var otherLoadedKinds map[string]bool
 	for _, l := range f.Loads {
 		if _, ok := fixer.knownFiles[l.Name()]; ok {
 			loads = append(loads, l)
 			continue
 		}
-		for _, sym := range l.Symbols() {
+		l.ForEachSymbol(func(sym string) {
+			if otherLoadedKinds == nil {
+				otherLoadedKinds = make(map[string]bool)
+			}
 			otherLoadedKinds[sym] = true
-		}
+		})
 	}
 
 	// Make a map of all the symbols from known files used in this file.
-	usedSymbols := make(map[string]map[string]bool)
-	bzl.Walk(f.File, func(x bzl.Expr, stk []bzl.Expr) {
-		var idents []*bzl.Ident
-
-		if ce, ok := x.(*bzl.CallExpr); ok {
-			if d, ok := ce.X.(*bzl.DotExpr); ok {
-				if functionIdent, ok := d.X.(*bzl.Ident); ok {
-					idents = append(idents, functionIdent)
-				} else {
-					return
-				}
-			} else {
-				if functionIdent, ok := ce.X.(*bzl.Ident); ok {
-					idents = append(idents, functionIdent)
-				} else {
-					return
-				}
-			}
-
-			for _, arg := range ce.List {
-				if argIdent, ok := arg.(*bzl.Ident); ok {
-					idents = append(idents, argIdent)
-				}
-			}
-		} else if d, ok := x.(*bzl.DotExpr); ok {
-			if id, ok := d.X.(*bzl.Ident); ok {
-				idents = append(idents, id)
-			} else {
-				return
-			}
-		} else if ae, ok := x.(*bzl.AssignExpr); ok {
-			if id, ok := ae.LHS.(*bzl.Ident); ok && len(stk) == 1 {
-				assignedSymbols[id.Name] = true
-			} else if id, ok := ae.RHS.(*bzl.Ident); ok && !assignedSymbols[id.Name] {
-				idents = append(idents, id)
-			} else if l, ok := ae.RHS.(*bzl.ListExpr); ok {
-				for _, e := range l.List {
-					if id, ok := e.(*bzl.Ident); ok && !assignedSymbols[id.Name] {
-						idents = append(idents, id)
-					}
-				}
-			} else {
-				return
-			}
-		} else {
+	// Use a specialized AST walk instead of generic bzl.Walk to skip leaf
+	// expressions (StringExpr, LiteralExpr, Ident, CommentBlock, LoadStmt)
+	// without allocating stack or ident slices.
+	usedSymbols := make(map[string]map[string]bool, len(loads)+1)
+	recordIdent := func(name string) {
+		file, ok := fixer.knownSymbols[name]
+		if !ok {
 			return
 		}
-
-		for _, id := range idents {
-			file, ok := fixer.knownSymbols[id.Name]
-			if !ok || otherLoadedKinds[id.Name] {
-				continue
-			}
-
-			if usedSymbols[file] == nil {
-				usedSymbols[file] = make(map[string]bool)
-			}
-			usedSymbols[file][id.Name] = true
+		if otherLoadedKinds != nil && otherLoadedKinds[name] {
+			return
 		}
-	})
+		m := usedSymbols[file]
+		if m == nil {
+			m = make(map[string]bool, 4)
+			usedSymbols[file] = m
+		}
+		m[name] = true
+	}
+
+	var scan func(x bzl.Expr, topLevel bool)
+	scan = func(x bzl.Expr, topLevel bool) {
+		switch v := x.(type) {
+		case nil, *bzl.StringExpr, *bzl.LiteralExpr, *bzl.Ident, *bzl.CommentBlock, *bzl.LoadStmt, *bzl.BranchStmt:
+			return
+		case *bzl.CallExpr:
+			if d, ok := v.X.(*bzl.DotExpr); ok {
+				if id, ok := d.X.(*bzl.Ident); ok {
+					recordIdent(id.Name)
+					for _, arg := range v.List {
+						if argIdent, ok := arg.(*bzl.Ident); ok {
+							recordIdent(argIdent.Name)
+						}
+					}
+				}
+			} else if id, ok := v.X.(*bzl.Ident); ok {
+				recordIdent(id.Name)
+				for _, arg := range v.List {
+					if argIdent, ok := arg.(*bzl.Ident); ok {
+						recordIdent(argIdent.Name)
+					}
+				}
+			}
+			if _, isIdent := v.X.(*bzl.Ident); !isIdent {
+				scan(v.X, false)
+			}
+			for _, arg := range v.List {
+				switch arg.(type) {
+				case *bzl.StringExpr, *bzl.LiteralExpr, *bzl.Ident:
+				default:
+					scan(arg, false)
+				}
+			}
+		case *bzl.AssignExpr:
+			if id, ok := v.LHS.(*bzl.Ident); ok && topLevel {
+				if assignedSymbols == nil {
+					assignedSymbols = make(map[string]bool)
+				}
+				assignedSymbols[id.Name] = true
+			} else if id, ok := v.RHS.(*bzl.Ident); ok {
+				if assignedSymbols == nil || !assignedSymbols[id.Name] {
+					recordIdent(id.Name)
+				}
+			} else if l, ok := v.RHS.(*bzl.ListExpr); ok {
+				for _, e := range l.List {
+					if id, ok := e.(*bzl.Ident); ok {
+						if assignedSymbols == nil || !assignedSymbols[id.Name] {
+							recordIdent(id.Name)
+						}
+					}
+				}
+			}
+			if _, isIdent := v.LHS.(*bzl.Ident); !isIdent {
+				scan(v.LHS, false)
+			}
+			switch v.RHS.(type) {
+			case *bzl.StringExpr, *bzl.LiteralExpr, *bzl.Ident:
+			default:
+				scan(v.RHS, false)
+			}
+		case *bzl.ListExpr:
+			for _, e := range v.List {
+				switch e.(type) {
+				case *bzl.StringExpr, *bzl.LiteralExpr, *bzl.Ident:
+				default:
+					scan(e, false)
+				}
+			}
+		case *bzl.DotExpr:
+			if id, ok := v.X.(*bzl.Ident); ok {
+				recordIdent(id.Name)
+				return
+			}
+			scan(v.X, false)
+		case *bzl.BinaryExpr:
+			scan(v.X, false)
+			scan(v.Y, false)
+		case *bzl.DictExpr:
+			for _, kv := range v.List {
+				scan(kv.Key, false)
+				scan(kv.Value, false)
+			}
+		case *bzl.KeyValueExpr:
+			scan(v.Key, false)
+			scan(v.Value, false)
+		case *bzl.TupleExpr:
+			for _, e := range v.List {
+				scan(e, false)
+			}
+		case *bzl.SetExpr:
+			for _, e := range v.List {
+				scan(e, false)
+			}
+		case *bzl.ParenExpr:
+			scan(v.X, false)
+		case *bzl.UnaryExpr:
+			scan(v.X, false)
+		case *bzl.IndexExpr:
+			scan(v.X, false)
+			scan(v.Y, false)
+		case *bzl.SliceExpr:
+			scan(v.X, false)
+			if v.From != nil {
+				scan(v.From, false)
+			}
+			if v.To != nil {
+				scan(v.To, false)
+			}
+			if v.Step != nil {
+				scan(v.Step, false)
+			}
+		case *bzl.Comprehension:
+			scan(v.Body, false)
+			for _, c := range v.Clauses {
+				scan(c, false)
+			}
+		case *bzl.IfClause:
+			scan(v.Cond, false)
+		case *bzl.ForClause:
+			scan(v.Vars, false)
+			scan(v.X, false)
+		case *bzl.ConditionalExpr:
+			scan(v.Then, false)
+			scan(v.Test, false)
+			scan(v.Else, false)
+		case *bzl.LambdaExpr:
+			for _, p := range v.Params {
+				scan(p, false)
+			}
+			for _, b := range v.Body {
+				scan(b, false)
+			}
+		case *bzl.DefStmt:
+			for _, p := range v.Params {
+				scan(p, false)
+			}
+			for _, b := range v.Body {
+				scan(b, false)
+			}
+		case *bzl.IfStmt:
+			scan(v.Cond, false)
+			for _, b := range v.True {
+				scan(b, false)
+			}
+			for _, b := range v.False {
+				scan(b, false)
+			}
+		case *bzl.ForStmt:
+			scan(v.Vars, false)
+			scan(v.X, false)
+			for _, b := range v.Body {
+				scan(b, false)
+			}
+		case *bzl.ReturnStmt:
+			if v.Result != nil {
+				scan(v.Result, false)
+			}
+		case *bzl.File:
+			for _, stmt := range v.Stmt {
+				scan(stmt, true)
+			}
+		default:
+			bzl.WalkOnce(v, func(child *bzl.Expr) {
+				scan(*child, false)
+			})
+		}
+	}
+	if f.File != nil {
+		for _, stmt := range f.File.Stmt {
+			scan(stmt, true)
+		}
+	}
 
 	// Fix the load statements. The order is important, so we iterate over
 	// the configured load order instead of knownFiles.
 	for _, known := range fixer.knownLoads {
 		file := known.name
+		used := usedSymbols[file]
 		first := true
 		for _, l := range loads {
 			if l.Name() != file {
 				continue
 			}
 			if first {
-				fixLoad(l, file, usedSymbols[file], fixer.knownSymbols)
+				fixLoad(l, file, used, fixer.knownSymbols)
 				first = false
 			} else {
 				fixLoad(l, file, nil, fixer.knownSymbols)
@@ -167,8 +303,8 @@ func (fixer *LoadFixer) Fix(f *rule.File) {
 				l.Delete()
 			}
 		}
-		if first {
-			load := fixLoad(nil, file, usedSymbols[file], fixer.knownSymbols)
+		if first && len(used) > 0 {
+			load := fixLoad(nil, file, used, fixer.knownSymbols)
 			if load != nil {
 				index := newLoadIndex(f, known.after)
 				load.Insert(f, index)
@@ -194,11 +330,7 @@ func fixLoad(load *rule.Load, file string, symbols map[string]bool, knownSymbols
 	for k := range symbols {
 		load.Add(k)
 	}
-	for _, k := range load.Symbols() {
-		if knownSymbols[k] != "" && !symbols[k] {
-			load.Remove(k)
-		}
-	}
+	load.RemoveUnusedKnown(knownSymbols, symbols)
 
 	return load
 }

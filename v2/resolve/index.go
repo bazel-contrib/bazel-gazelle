@@ -297,8 +297,8 @@ func (ix *RuleIndex) AddRule(ctx context.Context, c *config.Config, r *rule.Rule
 //
 // Finish must be called after all AddRule calls and before any Find calls.
 func (ix *RuleIndex) Finish() {
-	ix.labelMap = make(map[label.Label]*ruleRecord)
-	ix.imports = make(map[label.Label][]ImportSpec)
+	ix.labelMap = make(map[label.Label]*ruleRecord, len(ix.rules))
+	ix.imports = make(map[label.Label][]ImportSpec, len(ix.rules))
 
 	for _, r := range ix.rules {
 		if _, ok := ix.labelMap[r.Label]; ok {

@@ -889,3 +889,268 @@ func TestAttributeBool(t *testing.T) {
 		})
 	}
 }
+
+func TestFileMutationTracking(t *testing.T) {
+	for _, action := range []string{"attribute", "insert", "delete", "direct"} {
+		t.Run(action, func(t *testing.T) {
+			f, err := LoadData("BUILD.bazel", "", []byte("filegroup(name = \"target\")\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.IsModified() {
+				t.Fatal("loaded file is modified")
+			}
+			switch action {
+			case "attribute":
+				f.Rules[0].SetAttr("srcs", []string{"new.txt"})
+			case "insert":
+				NewRule("filegroup", "new").Insert(f)
+			case "delete":
+				f.Rules[0].Delete()
+			case "direct":
+				f.MarkModified()
+			}
+			if !f.IsModified() {
+				t.Fatal("mutation was not detected")
+			}
+			f.Sync()
+			if !f.IsModified() {
+				t.Fatal("Sync cleared mutation tracking")
+			}
+		})
+	}
+}
+
+func TestScalarMergeStillNormalizesEscapedTokens(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte(`custom(name = "target", value = "\x61")`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated := NewRule("custom", "target")
+	generated.SetAttr("value", "a")
+	if err := MergeRules(generated, f.Rules[0], map[string]bool{"value": true}, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(f.Format()); strings.Contains(got, `\x61`) {
+		t.Fatalf("escaped token was retained: %s", got)
+	}
+}
+
+func TestSyncPendingEmptyMacro(t *testing.T) {
+	f, err := LoadMacroData("deps.bzl", "", "deps", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(f.Format())
+	if !strings.Contains(got, "def deps():") || !strings.Contains(got, "pass") {
+		t.Fatalf("macro missing: %s", got)
+	}
+}
+
+func TestDirectEditsRefreshStatementIndexes(t *testing.T) {
+	for _, syncFirst := range []bool{false, true} {
+		f, err := LoadData("BUILD.bazel", "", []byte("filegroup(name = \"first\")\nfilegroup(name = \"second\")\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.File.Stmt = append([]bzl.Expr{&bzl.CommentBlock{Comments: bzl.Comments{After: []bzl.Comment{{Token: "# license"}}}}}, f.File.Stmt...)
+		f.MarkModified()
+		if syncFirst {
+			f.Sync()
+		}
+		f.Rules[1].Delete()
+		got := string(f.Format())
+		if !strings.Contains(got, "first") || strings.Contains(got, "second") {
+			t.Fatalf("deleted wrong rule: %s", got)
+		}
+	}
+}
+
+func TestDefaultSortedAttrsArePerRule(t *testing.T) {
+	a, b := NewRule("custom", "a"), NewRule("custom", "b")
+	keys := a.SortedAttrs()
+	keys[1] = "args"
+	a.SetSortedAttrs(keys)
+	if !reflect.DeepEqual(b.SortedAttrs(), []string{"deps", "srcs"}) {
+		t.Fatalf("defaults changed: %v", b.SortedAttrs())
+	}
+}
+
+func TestMergeTracksCommentRemovalWithSharedRHS(t *testing.T) {
+	old := RemoveNoopKeepComments
+	RemoveNoopKeepComments = true
+	defer func() { RemoveNoopKeepComments = old }()
+	f, err := LoadData("BUILD.bazel", "", []byte("package(default_visibility = VIS,  # keep\n features = [\"foo\"])\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := NewRule("package", "")
+	src.SetAttr("default_visibility", f.Rules[0].Attr("default_visibility"))
+	if err := MergeRules(src, f.Rules[0], map[string]bool{"default_visibility": true}, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	if !f.IsModified() {
+		t.Fatal("comment removal was not tracked")
+	}
+	if got := string(f.Format()); strings.Contains(got, "# keep") {
+		t.Fatalf("keep retained: %s", got)
+	}
+}
+
+type inPlaceListMerger struct{}
+
+func (inPlaceListMerger) BzlExpr() bzl.Expr { return &bzl.ListExpr{} }
+func (inPlaceListMerger) Merge(other bzl.Expr) bzl.Expr {
+	list := other.(*bzl.ListExpr)
+	list.List = append(list.List, &bzl.StringExpr{Value: "new"})
+	return list
+}
+func TestInPlaceMergeMarksFileModified(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte("custom(name = \"target\", values = [\"old\"])\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := NewRule("custom", "target")
+	src.SetAttr("values", inPlaceListMerger{})
+	if err := MergeRules(src, f.Rules[0], map[string]bool{"values": true}, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	if !f.IsModified() {
+		t.Fatal("in-place merge was not tracked")
+	}
+}
+
+func TestSyncAfterFormattingReordersLoads(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte("load(\"//:z.bzl\", \"unused\")\nload(\"//:a.bzl\", \"used\")\nused(name = \"target\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Format()
+	for _, load := range f.Loads {
+		if load.Name() == "//:z.bzl" {
+			load.Delete()
+		}
+	}
+	if got := string(f.Format()); !strings.Contains(got, "//:a.bzl") || strings.Contains(got, "//:z.bzl") {
+		t.Fatalf("deleted wrong load after formatting: %s", got)
+	}
+}
+
+func TestSyncPreservesDuplicateStatementPositions(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte("filegroup(name = \"first\")\nfilegroup(name = \"second\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.File.Stmt = append(f.File.Stmt, f.File.Stmt[0])
+	f = ScanAST("", f.File)
+	f.Rules[0].Delete()
+	f.MarkModified()
+	got := string(f.Format())
+	if strings.Count(got, `"first"`) != 1 || strings.Index(got, `"first"`) < strings.Index(got, `"second"`) {
+		t.Fatalf("statement move was undone: %s", got)
+	}
+}
+
+func TestEqualScalarMergeDetachesSharedSyntax(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte(`manifest(name = "target", text = "//p:p")`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := NewRule("filegroup", "files")
+	group.SetAttr("srcs", []bzl.Expr{f.Rules[0].Attr("text")})
+	group.Insert(f)
+	generated := NewRule("manifest", "target")
+	generated.SetAttr("text", "//p:p")
+	if err := MergeRules(generated, f.Rules[0], map[string]bool{"text": true}, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	f.Format()
+	if got := f.Rules[0].AttrString("text"); got != "//p:p" {
+		t.Fatalf("formatting another rule changed manifest text to %q", got)
+	}
+}
+
+func TestEqualListMergeDetachesBackingSlice(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte(`macro(name = "owner", layers = ["z.txt", "a.txt"])`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated := &bzl.ListExpr{List: []bzl.Expr{&bzl.StringExpr{Value: "z.txt"}, &bzl.StringExpr{Value: "a.txt"}}}
+	group := NewRule("filegroup", "files")
+	group.SetAttr("srcs", MergeList(generated, f.Rules[0].Attr("layers")))
+	group.Insert(f)
+	f.Format()
+	if got := f.Rules[0].AttrStrings("layers"); !reflect.DeepEqual(got, []string{"z.txt", "a.txt"}) {
+		t.Fatalf("sorting another rule changed macro layers to %v", got)
+	}
+}
+
+func TestEqualMergeKeepsFileUnmodified(t *testing.T) {
+	for _, value := range []any{"text", []string{"a.txt", "b.txt"}} {
+		original := EmptyFile("BUILD.bazel", "")
+		r := NewRule("custom", "target")
+		r.SetAttr("value", value)
+		r.Insert(original)
+		f, err := LoadData("BUILD.bazel", "", original.Format())
+		if err != nil {
+			t.Fatal(err)
+		}
+		generated := NewRule("custom", "target")
+		generated.SetAttr("value", value)
+		if err := MergeRules(generated, f.Rules[0], map[string]bool{"value": true}, f.Path); err != nil {
+			t.Fatal(err)
+		}
+		if f.IsModified() {
+			t.Fatalf("equal merge marked file modified for %v", value)
+		}
+	}
+}
+
+func TestSortedListMergeDetachesBackingSlice(t *testing.T) {
+	dst := &bzl.ListExpr{List: []bzl.Expr{&bzl.StringExpr{Value: "a.txt"}, &bzl.StringExpr{Value: "z.txt"}}}
+	merged := MergeList(dst, dst)
+	merged.List[0], merged.List[1] = merged.List[1], merged.List[0]
+	if got := dst.List[0].(*bzl.StringExpr).Value; got != "a.txt" {
+		t.Fatalf("editing merged list reordered the original: first = %q", got)
+	}
+}
+
+func TestSyncMatchesDuplicateOccurrencesAfterDirectEdits(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte("report()\nfilegroup(name = \"settings\")\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.File.Stmt = append([]bzl.Expr{f.File.Stmt[1]}, f.File.Stmt...)
+	f = ScanAST("", f.File)
+	original := f.Rules[2]
+	f.File.Stmt = append([]bzl.Expr{
+		&bzl.CommentBlock{Comments: bzl.Comments{After: []bzl.Comment{{Token: "# license"}}}},
+		&bzl.StringExpr{Value: "Package documentation"},
+	}, f.File.Stmt...)
+	f.MarkModified()
+	f.Sync()
+	original.Delete()
+	got := string(f.Format())
+	if strings.Count(got, `name = "settings"`) != 1 || strings.Index(got, "filegroup(") > strings.Index(got, "report(") {
+		t.Fatalf("deleted the moved occurrence instead of the original: %s", got)
+	}
+}
+
+func TestSyncPreservesInsertedOccurrenceOrderAfterFormatting(t *testing.T) {
+	f, err := LoadData("BUILD.bazel", "", []byte(`package(default_visibility = ["//visibility:public"])
+load("//:assets.bzl", "COMMON")
+FILES = COMMON + ["guide.md"]
+filegroup(name = "docs", srcs = FILES)
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := f.Rules[1]
+	staged := ScanAST(f.Pkg, f.File).Rules[1]
+	staged.InsertAt(f, 2)
+	f.Format()
+	f.Sync()
+	if original.Index() != 4 || staged.Index() != 2 {
+		t.Fatalf("duplicate occurrence indices swapped: original = %d, staged = %d", original.Index(), staged.Index())
+	}
+}
