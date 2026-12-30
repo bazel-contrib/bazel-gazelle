@@ -550,21 +550,46 @@ func (r *RemoteCache) ModVersion(modPath, query string) (name, version, sum stri
 	return name, value.version, value.sum, nil
 }
 
-func defaultModVersionInfo(_ *RemoteCache, modPath, query string) (version, sum string, err error) {
+// Relative version queries depend on the versions selected during discovery.
+func newModDownloadDir(rc *RemoteCache) (string, error) {
+	rc.initTmp()
+	if rc.tmpErr != nil {
+		return "", rc.tmpErr
+	}
+	dir, err := os.MkdirTemp("", "gazelle-mod-download-")
+	if err != nil {
+		return "", err
+	}
+	rc.tmpDirMu.Lock()
+	defer rc.tmpDirMu.Unlock()
+	for _, name := range []string{"go.mod", "go.sum"} {
+		content, err := os.ReadFile(filepath.Join(rc.tmpDir, name))
+		if os.IsNotExist(err) && name == "go.sum" {
+			continue
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, name), content, 0o666)
+		}
+		if err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+func defaultModVersionInfo(rc *RemoteCache, modPath, query string) (version, sum string, err error) {
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("finding module version and sum for %s@%s: %v", modPath, query, cleanCmdError(err))
 		}
 	}()
 
-	downloadDir, err := os.MkdirTemp("", "gazelle-mod-download-")
+	downloadDir, err := newModDownloadDir(rc)
 	if err != nil {
 		return "", "", err
 	}
 	defer os.RemoveAll(downloadDir)
-	if err := os.WriteFile(filepath.Join(downloadDir, "go.mod"), []byte("module gazelle_mod_download\ngo 1.15\n"), 0o666); err != nil {
-		return "", "", err
-	}
 
 	goTool := findGoTool()
 	cmd := exec.Command(goTool, "mod", "download", "-json", "--", modPath+"@"+query)

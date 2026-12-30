@@ -24,6 +24,48 @@ import (
 	"golang.org/x/tools/go/vcs"
 )
 
+func TestModuleDownloadWorkspacePreservesDiscoverySelections(t *testing.T) {
+	rc := &RemoteCache{}
+	rc.initTmp()
+	if rc.tmpErr != nil {
+		t.Fatal(rc.tmpErr)
+	}
+	t.Cleanup(func() { os.RemoveAll(rc.tmpDir) })
+	files := map[string]string{
+		"go.mod": "module discovery\nrequire example.com/selected v1.7.0-rc.1\n",
+		"go.sum": "example.com/selected v1.7.0-rc.1 h1:selected\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(rc.tmpDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := newModDownloadDir(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(first) })
+	if err := os.WriteFile(filepath.Join(first, "go.mod"), []byte("module isolated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := newModDownloadDir(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(second) })
+	if first == second {
+		t.Fatal("downloads share a mutable module workspace")
+	}
+	for name, want := range files {
+		for _, dir := range []string{rc.tmpDir, second} {
+			got, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || string(got) != want {
+				t.Fatalf("selected module metadata lost in %s: %q, %v", dir, got, err)
+			}
+		}
+	}
+}
+
 func TestRootSpecialCases(t *testing.T) {
 	for _, tc := range []struct {
 		in, wantRoot, wantName string
