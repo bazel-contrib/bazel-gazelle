@@ -22,7 +22,12 @@ load("//tests/bzlmod/go_deps:facts_goprivate.bzl", FACTS_GOPRIVATE_TEST = "TEST"
 load("//tests/bzlmod/go_deps:facts_stale.bzl", FACTS_STALE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:from_file_dev_deps.bzl", FROM_FILE_DEV_DEPS_TEST = "TEST")
 load("//tests/bzlmod/go_deps:from_file_dev_deps_fast_imprecise.bzl", FROM_FILE_DEV_DEPS_FAST_IMPRECISE_TEST = "TEST")
+load("//tests/bzlmod/go_deps:from_file_go_work_not_alone.bzl", FROM_FILE_GO_WORK_NOT_ALONE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:from_file_not_go_mod.bzl", FROM_FILE_NOT_GO_MOD_TEST = "TEST")
+load("//tests/bzlmod/go_deps:from_file_several_go_mods.bzl", FROM_FILE_SEVERAL_GO_MODS_TEST = "TEST")
+load("//tests/bzlmod/go_deps:from_file_several_go_mods_fast_imprecise.bzl", FROM_FILE_SEVERAL_GO_MODS_FAST_IMPRECISE_TEST = "TEST")
+load("//tests/bzlmod/go_deps:from_file_several_go_mods_other_repo.bzl", FROM_FILE_SEVERAL_GO_MODS_OTHER_REPO_TEST = "TEST")
+load("//tests/bzlmod/go_deps:from_file_several_go_mods_version_skip.bzl", FROM_FILE_SEVERAL_GO_MODS_VERSION_SKIP_TEST = "TEST")
 load("//tests/bzlmod/go_deps:gazelle_default_attributes.bzl", GAZELLE_DEFAULT_ATTRIBUTES_TEST = "TEST")
 load("//tests/bzlmod/go_deps:gazelle_default_attributes_not_root.bzl", GAZELLE_DEFAULT_ATTRIBUTES_NOT_ROOT_TEST = "TEST")
 load("//tests/bzlmod/go_deps:gazelle_override.bzl", GAZELLE_OVERRIDE_TEST = "TEST")
@@ -91,7 +96,12 @@ _GO_DEPS_TEST_CASES = [
     FACTS_STALE_TEST,
     FROM_FILE_DEV_DEPS_FAST_IMPRECISE_TEST,
     FROM_FILE_DEV_DEPS_TEST,
+    FROM_FILE_GO_WORK_NOT_ALONE_TEST,
     FROM_FILE_NOT_GO_MOD_TEST,
+    FROM_FILE_SEVERAL_GO_MODS_FAST_IMPRECISE_TEST,
+    FROM_FILE_SEVERAL_GO_MODS_OTHER_REPO_TEST,
+    FROM_FILE_SEVERAL_GO_MODS_TEST,
+    FROM_FILE_SEVERAL_GO_MODS_VERSION_SKIP_TEST,
     GAZELLE_DEFAULT_ATTRIBUTES_TEST,
     GAZELLE_DEFAULT_ATTRIBUTES_NOT_ROOT_TEST,
     GAZELLE_OVERRIDE_TEST,
@@ -213,6 +223,10 @@ def _run_go_deps_instance(env, expect, case, instance_name, isolated, isolate_mo
         module_ctx._state.repos.keys(),
         expr = "declared repos",
     ).contains_at_least([repo.name for repo in want.repos])
+    case_expect.that_collection(
+        module_ctx._state.repos.keys(),
+        expr = "declared repos",
+    ).contains_none_of(want.absent_repos)
 
     if want.facts != None:
         case_expect.that_value(
@@ -490,6 +504,9 @@ def _mock_module_ctx_file(state, path, content):
         filename = path
     else:
         fail("test case {}: can't read from file with value {} of unknown type {}".format(state.case.name, path, type(path)))
+    if filename.endswith("/go.mod") and filename in state.files:
+        # Go rejects a go.work file that uses the same directory twice.
+        fail("test case {}: file '{}' written multiple times".format(state.case.name, filename))
     state.files[filename] = content
 
 def _mock_module_ctx_path(case, v):

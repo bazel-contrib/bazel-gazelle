@@ -85,6 +85,10 @@ All direct and indirect dependencies of the specified module will be imported, b
 be imported into the scope of the using module via `use_repo` calls. Use `bazel mod tidy` to update these calls
 automatically.
 
+A Bazel module may use several tags with `go_mod`, one for each go.mod file. As in a Go workspace, the highest
+required version of a Go module is used for all of them, and their `replace` directives must not conflict. A tag
+with `go_work` must be the only one.
+
 **Attributes**
 
 | Name  | Description | Type | Mandatory | Default |
