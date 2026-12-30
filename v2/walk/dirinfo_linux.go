@@ -96,11 +96,8 @@ func limitWalkReadWorkers(workers int) int {
 
 func readDirFD(file *os.File) ([]fs.DirEntry, error) {
 	entries, err := file.ReadDir(-1)
-	if err != nil {
-		return nil, err
-	}
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
-	return entries, nil
+	return entries, err
 }
 
 func readFileAt(dirfd int, fullPath, name string) ([]byte, error) {
