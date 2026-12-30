@@ -29,7 +29,7 @@ TEST = r"""
   "want": {
     "main": {
       "fail": [
-        "go_deps.from_file requires a 'go.mod' file, not '@@root//:bazel.mod'"
+        "go_deps.from_file requires a 'go.mod' file, not '@@//:bazel.mod'"
       ]
     }
   }

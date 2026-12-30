@@ -53,7 +53,7 @@ TEST = r"""
   "want": {
     "main": {
       "fail": [
-        "Conflicting sums for Go module golang.org/x/exp/typeparams@v0.0.0-20231108232855-2478ac86f678:\n    h1:1P7xPZEwZMoBoz0Yze5Nx2/4pxj6nw9ZqHWXqP0iRgQ= from @@sum_conflict//:go.sum\n    h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= from @@sum_conflict_dep//:go.sum"
+        "Conflicting sums for Go module golang.org/x/exp/typeparams@v0.0.0-20231108232855-2478ac86f678:\n    h1:1P7xPZEwZMoBoz0Yze5Nx2/4pxj6nw9ZqHWXqP0iRgQ= from @@//:go.sum\n    h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= from @@sum_conflict_dep//:go.sum"
       ]
     }
   }

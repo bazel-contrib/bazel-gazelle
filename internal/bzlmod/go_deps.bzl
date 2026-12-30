@@ -361,7 +361,7 @@ def go_deps_impl(module_ctx):
         dep_files = sorted([
             info.go_mod_label.package + "/" + info.go_mod_label.name if info.go_mod_label.package else info.go_mod_label.name
             for info in bazel_go_modules.values()
-            if info.is_root
+            if not info.repo_name
         ]),
     )
 
@@ -477,8 +477,8 @@ def _bazel_go_mod_info(
         importpath: the Go module path from the go.mod file
         go_mod_label: label for the module's go.mod file
         repo_name: name used to generate labels pointing to this module's repo.
-            For the root module, this is the module name. For other modules,
-            this is the canonical name (like "gazelle+").
+            For the root module, this is empty. For other modules, this is the
+            canonical name (like "gazelle+").
         bazel_dep_name: the name of the Bazel module (not the apparent name).
         bazel_dep_version: the version of the Bazel module (lacking a 'v'
             prefix, like Go modules have).

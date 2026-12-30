@@ -97,7 +97,7 @@ TEST = r"""
           "tool_targets": {
             "dep_tool": "@@tool_dep//cmd/dep_tool:dep_tool",
             "dep_tool2": "@@tool_dep//v2/cmd/dep_tool2:dep_tool2",
-            "self": "@@tool//cmd/self:self",
+            "self": "@@//cmd/self:self",
             "stringer": "@org_golang_x_tools//cmd/stringer:stringer",
             "tool_dep": "@@tool_dep//v2:v2"
           }

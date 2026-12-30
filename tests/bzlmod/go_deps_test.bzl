@@ -14,6 +14,7 @@ load("//tests/bzlmod/go_deps:config_prefix_dirs.bzl", CONFIG_PREFIX_DIRS_TEST = 
 load("//tests/bzlmod/go_deps:debug_mode.bzl", DEBUG_MODE_TEST = "TEST")
 load("//tests/bzlmod/go_deps:default_gazelle_overrides.bzl", DEFAULT_GAZELLE_OVERRIDES_TEST = "TEST")
 load("//tests/bzlmod/go_deps:dep_files.bzl", DEP_FILES_TEST = "TEST")
+load("//tests/bzlmod/go_deps:dep_files_other_repo.bzl", DEP_FILES_OTHER_REPO_TEST = "TEST")
 load("//tests/bzlmod/go_deps:duplicate_module_tag.bzl", DUPLICATE_MODULE_TAG_TEST = "TEST")
 load("//tests/bzlmod/go_deps:empty.bzl", EMPTY_TEST = "TEST")
 load("//tests/bzlmod/go_deps:facts_all.bzl", FACTS_ALL_TEST = "TEST")
@@ -82,6 +83,7 @@ _GO_DEPS_TEST_CASES = [
     CONFIG_PREFIX_DIRS_TEST,
     DEBUG_MODE_TEST,
     DEFAULT_GAZELLE_OVERRIDES_TEST,
+    DEP_FILES_OTHER_REPO_TEST,
     DEP_FILES_TEST,
     DUPLICATE_MODULE_TAG_TEST,
     EMPTY_TEST,
