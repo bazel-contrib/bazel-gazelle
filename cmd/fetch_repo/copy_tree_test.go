@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -257,13 +258,17 @@ func TestCopyTreeClonesRegularFiles(t *testing.T) {
 	if !reflect.DeepEqual(cloned, expected) {
 		t.Errorf("Cloned files mismatch. Expected %q, got %q", expected, cloned)
 	}
+	wantMode := os.FileMode(0o640)
+	if runtime.GOOS == "windows" {
+		wantMode = 0o666
+	}
 	for _, rel := range expected {
 		info, err := os.Stat(filepath.Join(destDir, rel))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != 0o640 {
-			t.Errorf("mode = %o, want 640", info.Mode().Perm())
+		if info.Mode().Perm() != wantMode {
+			t.Errorf("mode = %o, want %o", info.Mode().Perm(), wantMode)
 		}
 	}
 }
