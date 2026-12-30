@@ -325,6 +325,8 @@ type visitRecord struct {
 	// rules is a list of generated rules.
 	rules []*rule.Rule
 
+	loads []rule.LoadInfo
+
 	// empty is a list of empty rules that may be deleted.
 	empty []*rule.Rule
 
@@ -506,6 +508,7 @@ func Run(
 		}
 
 		// Generate rules.
+		var generatedLoads []rule.LoadInfo
 		var empty, gen []*rule.Rule
 		var relsToVisit []string
 		for lang := range filterLanguages(c, languages) {
@@ -547,6 +550,12 @@ func Run(
 			}
 			empty = append(empty, res.Empty...)
 			gen = append(gen, res.Gen...)
+			generatedLoads = append(generatedLoads, res.Loads...)
+			for _, raw := range res.Imports {
+				if provider, ok := raw.(interface{ GazelleLoads() []rule.LoadInfo }); ok {
+					generatedLoads = append(generatedLoads, provider.GazelleLoads()...)
+				}
+			}
 			if c.IndexLibraries {
 				relsToVisit = append(relsToVisit, res.RelsToIndex...)
 			}
@@ -650,6 +659,7 @@ func Run(
 			pkgRel:         rel,
 			c:              c,
 			rules:          gen,
+			loads:          generatedLoads,
 			empty:          empty,
 			file:           f,
 			mappedKinds:    mappedKinds,
@@ -741,11 +751,15 @@ func Run(
 
 	loadFixer := merger.NewLoadFixer(loads)
 	for _, v := range visits {
-		if len(v.mappedKinds) == 0 {
-			loadFixer.Fix(v.file)
-		} else {
-			merger.NewLoadFixer(applyKindMappings(v.mappedKinds, loads)).Fix(v.file)
+		fileLoadFixer := loadFixer
+		if len(v.loads) > 0 || len(v.mappedKinds) > 0 {
+			fileLoads := append(append([]rule.LoadInfo(nil), loads...), v.loads...)
+			if len(v.mappedKinds) > 0 {
+				fileLoads = applyKindMappings(v.mappedKinds, fileLoads)
+			}
+			fileLoadFixer = merger.NewLoadFixer(fileLoads)
 		}
+		fileLoadFixer.Fix(v.file)
 		if err := uc.emit(v.c, v.file); err != nil {
 			if !errHandler.handle(nil, err) {
 				return errHandler.exitError()

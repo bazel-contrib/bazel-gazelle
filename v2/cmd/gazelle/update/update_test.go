@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/bazel-contrib/bazel-gazelle/v2/compat"
@@ -85,4 +86,52 @@ func (mapKindTestLanguage) GenerateRules(args languagev1.GenerateArgs) languagev
 }
 
 func (mapKindTestLanguage) Resolve(_ *config.Config, _ *resolve.RuleIndex, _ *repo.RemoteCache, r *rule.Rule, _ any, _ label.Label) {
+}
+
+func TestGeneratedLoadsArePackageSpecific(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, pkg := range []string{"one", "two"} {
+		if err := os.Mkdir(filepath.Join(dir, pkg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, pkg, "BUILD.bazel"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Run(t.Context(), []language.Language{packageLoadTestLanguage{}}, dir, []string{"-r", "-index=all"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pkg := range []string{"one", "two"} {
+		content, err := os.ReadFile(filepath.Join(dir, pkg, "BUILD.bazel"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), `load("//tools:`+pkg+`.bzl", "generated")`) {
+			t.Fatalf("%s: unexpected loads:\n%s", pkg, content)
+		}
+		other := "one"
+		if pkg == "one" {
+			other = "two"
+		}
+		if strings.Contains(string(content), "//tools:"+other+".bzl") {
+			t.Fatalf("%s: another package's load leaked:\n%s", pkg, content)
+		}
+	}
+}
+
+type packageLoadTestLanguage struct{}
+
+func (packageLoadTestLanguage) Name() string           { return "package_load_test" }
+func (packageLoadTestLanguage) Kinds() []rule.KindInfo { return []rule.KindInfo{{Name: "generated"}} }
+func (packageLoadTestLanguage) Generate(_ context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
+	if args.Rel == "" {
+		return language.GenerateResult{}, nil
+	}
+	return language.GenerateResult{
+		Gen:   []*rule.Rule{rule.NewRule("generated", "target")},
+		Loads: []rule.LoadInfo{{Name: "//tools:" + args.Rel + ".bzl", Symbols: []string{"generated"}}},
+	}, nil
 }

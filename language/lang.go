@@ -185,6 +185,9 @@ type GenerateResult struct {
 	// existing rules. If the merged rules are empty, they will be deleted.
 	Empty []*rule.Rule
 
+	// Loads lists additional loads managed only for this package.
+	Loads []rule.LoadInfo
+
 	// Imports contains information about the imported libraries for each
 	// rule in Gen. Gen and Imports must have the same length, since they
 	// correspond. These values are passed to Resolve after merge. The type

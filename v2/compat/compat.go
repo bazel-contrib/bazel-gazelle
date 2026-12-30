@@ -186,6 +186,7 @@ func (g generatorAdapter) Generate(ctx context.Context, args language.GenerateAr
 	return language.GenerateResult{
 		Gen:         result.Gen,
 		Empty:       result.Empty,
+		Loads:       result.Loads,
 		Imports:     result.Imports,
 		RelsToIndex: result.RelsToIndex,
 	}, nil
