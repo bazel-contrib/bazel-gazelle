@@ -10,6 +10,7 @@ require (
 	example.org/collision/mangle v1.0.0
 	example.org/collision_mangle v1.0.0
 	example.org/hello v1.0.0
+	example.org/manifestfixture v1.0.0
 	example.org/proto_compat v1.0.0
 	github.com/DataDog/sketches-go v1.4.1
 	github.com/bazelbuild/buildtools v0.0.0-20251031164759-f48b23493530
@@ -57,6 +58,8 @@ require (
 )
 
 replace example.org/hello => ../../fixtures/hello
+
+replace example.org/manifestfixture => ../fixtures/café
 
 replace example.org/proto_compat => ../fixtures/proto_compat
 
