@@ -1084,7 +1084,8 @@ func (g *generator) addRelsToIndex(ps rule.PlatformStrings) {
 func parseGoFilesParallel(dir, srcdir string, names []string) []fileInfo {
 	results := make([]fileInfo, len(names))
 	logs := make([][]string, len(names))
-	workers := min(runtime.GOMAXPROCS(0), len(names))
+	// Each worker holds a source descriptor; leave room for the walk and runtime.
+	workers := min(4, runtime.GOMAXPROCS(0), len(names))
 	var next atomic.Uint64
 	var wg sync.WaitGroup
 	parse := func() {

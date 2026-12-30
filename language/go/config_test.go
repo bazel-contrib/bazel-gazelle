@@ -594,3 +594,25 @@ func TestConfigureReusesUnchangedGoConfig(t *testing.T) {
 		t.Fatal("child changed parent config")
 	}
 }
+
+func TestConfigureChildModuleWithoutParentPrefix(t *testing.T) {
+	c := testLoadConfig()
+	c.RepoRoot = t.TempDir()
+	if err := os.Mkdir(filepath.Join(c.RepoRoot, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.RepoRoot, "child", "go.mod"), []byte("module example.com/child\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent := newGoConfig()
+	parent.moduleMode = true
+	c.Exts[goName] = parent
+	child := c.Clone()
+	err := (&goLang{}).Configure(t.Context(), config.ConfigureArgs{Config: child, Rel: "child", File: rule.EmptyFile("BUILD.bazel", "child")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gc := getGoConfig(child); gc == parent || gc.prefix != "example.com/child" {
+		t.Fatalf("child config = %+v", gc)
+	}
+}

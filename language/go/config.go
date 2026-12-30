@@ -557,7 +557,7 @@ func (*goLang) Configure(_ context.Context, args config.ConfigureArgs) error {
 	f := args.File
 	if raw, ok := c.Exts[goName]; ok && rel != "" {
 		parent := raw.(*goConfig)
-		if parent.moduleMode && path.Base(rel) != "vendor" && !hasGoDirective(f) {
+		if parent.moduleMode && (parent.prefixSet || f == nil) && path.Base(rel) != "vendor" && !hasGoDirective(f) {
 			return nil
 		}
 	}

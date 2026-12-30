@@ -578,311 +578,6 @@ func parseGoHeaderFast(source []byte, truncated bool) (pkgName string, imports [
 	return "", nil, false, 0, false
 }
 
-func tokenPositionAt(filename string, src []byte, off int) token.Position {
-	line := 1
-	lastNL := -1
-	for k := 0; k < off; k++ {
-		if src[k] == '\n' {
-			line++
-			lastNL = k
-		}
-	}
-	return token.Position{
-		Filename: filename,
-		Offset:   off,
-		Line:     line,
-		Column:   off - lastNL,
-	}
-}
-
-func isGoNonSemiKeyword(ident []byte) bool {
-	switch len(ident) {
-	case 2:
-		return string(ident) == "if" || string(ident) == "go"
-	case 3:
-		return string(ident) == "for" || string(ident) == "map" || string(ident) == "var"
-	case 4:
-		return string(ident) == "case" || string(ident) == "chan" || string(ident) == "else" || string(ident) == "func" || string(ident) == "goto" || string(ident) == "type"
-	case 5:
-		return string(ident) == "const" || string(ident) == "defer" || string(ident) == "range"
-	case 6:
-		return string(ident) == "import" || string(ident) == "select" || string(ident) == "struct" || string(ident) == "switch"
-	case 7:
-		return string(ident) == "default" || string(ident) == "package"
-	case 9:
-		return string(ident) == "interface"
-	}
-	return false
-}
-
-// scanEmbedsAndMain scans a Go file without building a token.FileSet or AST
-// to extract //go:embed directives and detect top-level func main declarations.
-func scanEmbedsAndMain(filename string, source []byte, startOff int, needMain, needEmbeds bool, lastEmbedOff int, info *fileInfo, logs *[]string) {
-	const (
-		funcNone = iota
-		funcAfterKeyword
-		funcInReceiver
-		funcAfterReceiver
-	)
-	prevWasSemi := true
-	insertSemi := false
-	braceDepth := 0
-	parenDepth := 0
-	bracketDepth := 0
-	funcState := funcNone
-
-	n := len(source)
-	i := startOff
-	for i < n {
-		if (!needMain || info.hasMainFunction) && (!needEmbeds || i > lastEmbedOff) {
-			break
-		}
-		b := source[i]
-		switch b {
-		case ' ', '\t', '\r':
-			i++
-			continue
-		case '\n':
-			if insertSemi {
-				prevWasSemi = true
-				insertSemi = false
-			}
-			i++
-			continue
-		case ';':
-			prevWasSemi = true
-			insertSemi = false
-			funcState = funcNone
-			i++
-			continue
-		case '/':
-			if i+1 < n && source[i+1] == '/' {
-				lineStart := i
-				i += 2
-				for i < n && source[i] != '\n' {
-					i++
-				}
-				if needEmbeds && i-lineStart >= len("//go:embed") && bytes.HasPrefix(source[lineStart:i], []byte("//go:embed")) {
-					lineEnd := i
-					if lineEnd > lineStart && source[lineEnd-1] == '\r' {
-						lineEnd--
-					}
-					argStart := lineStart + len("//go:embed")
-					for argStart < lineEnd && (source[argStart] == ' ' || source[argStart] == '\t') {
-						argStart++
-					}
-					args := strings.TrimSpace(string(source[argStart:lineEnd]))
-					// Match go/scanner's position adjustment: start of comment + whitespace count after "//go:embed".
-					position := tokenPositionAt(filename, source, argStart-len("//go:embed"))
-					embeds, err := parseGoEmbed(args, position)
-					if err != nil {
-						*logs = append(*logs, fmt.Sprintf("%v: parsing //go:embed directive: %v", position, err))
-					} else {
-						info.embeds = append(info.embeds, embeds...)
-					}
-				}
-				continue
-			}
-			if i+1 < n && source[i+1] == '*' {
-				i += 2
-				sawNL := false
-				for i+1 < n {
-					if source[i] == '\n' {
-						sawNL = true
-					}
-					if source[i] == '*' && source[i+1] == '/' {
-						i += 2
-						break
-					}
-					i++
-				}
-				if sawNL && insertSemi {
-					prevWasSemi = true
-					insertSemi = false
-				}
-				continue
-			}
-			prevWasSemi = false
-			insertSemi = false
-			funcState = funcNone
-			i++
-			continue
-		case '"':
-			i++
-			for i < n {
-				ch := source[i]
-				i++
-				if ch == '\\' && i < n {
-					i++
-				} else if ch == '"' || ch == '\n' {
-					break
-				}
-			}
-			prevWasSemi = false
-			insertSemi = true
-			funcState = funcNone
-			continue
-		case '`':
-			i++
-			for i < n && source[i] != '`' {
-				i++
-			}
-			if i < n {
-				i++
-			}
-			prevWasSemi = false
-			insertSemi = true
-			funcState = funcNone
-			continue
-		case '\'':
-			i++
-			for i < n {
-				ch := source[i]
-				i++
-				if ch == '\\' && i < n {
-					i++
-				} else if ch == '\'' || ch == '\n' {
-					break
-				}
-			}
-			prevWasSemi = false
-			insertSemi = true
-			funcState = funcNone
-			continue
-		case '{':
-			braceDepth++
-			prevWasSemi = false
-			insertSemi = false
-			funcState = funcNone
-			i++
-			continue
-		case '}':
-			if braceDepth > 0 {
-				braceDepth--
-			}
-			prevWasSemi = false
-			insertSemi = true
-			funcState = funcNone
-			i++
-			continue
-		case '(':
-			if needMain && !info.hasMainFunction && braceDepth == 0 && funcState == funcAfterKeyword {
-				funcState = funcInReceiver
-			} else if braceDepth == 0 && funcState != funcInReceiver {
-				funcState = funcNone
-			}
-			parenDepth++
-			prevWasSemi = false
-			insertSemi = false
-			i++
-			continue
-		case ')':
-			if needMain && !info.hasMainFunction && braceDepth == 0 && funcState == funcInReceiver && parenDepth == 1 && bracketDepth == 0 {
-				funcState = funcAfterReceiver
-			} else if braceDepth == 0 && funcState != funcInReceiver {
-				funcState = funcNone
-			}
-			if parenDepth > 0 {
-				parenDepth--
-			}
-			prevWasSemi = false
-			insertSemi = true
-			i++
-			continue
-		case '[':
-			bracketDepth++
-			if braceDepth == 0 && funcState != funcInReceiver {
-				funcState = funcNone
-			}
-			prevWasSemi = false
-			insertSemi = false
-			i++
-			continue
-		case ']':
-			if bracketDepth > 0 {
-				bracketDepth--
-			}
-			if braceDepth == 0 && funcState != funcInReceiver {
-				funcState = funcNone
-			}
-			prevWasSemi = false
-			insertSemi = true
-			i++
-			continue
-		case '+', '-':
-			if i+1 < n && source[i+1] == b {
-				i += 2
-				prevWasSemi = false
-				insertSemi = true
-				funcState = funcNone
-				continue
-			}
-			prevWasSemi = false
-			insertSemi = false
-			funcState = funcNone
-			i++
-			continue
-		}
-
-		if isGoASCIIIdentStart(b) || b >= 0x80 {
-			start := i
-			i++
-			for i < n && (isGoASCIIIdent(source[i]) || source[i] >= 0x80) {
-				i++
-			}
-			ident := source[start:i]
-			if needMain && !info.hasMainFunction && braceDepth == 0 {
-				switch funcState {
-				case funcNone:
-					if parenDepth == 0 && bracketDepth == 0 && prevWasSemi && len(ident) == 4 && string(ident) == "func" {
-						funcState = funcAfterKeyword
-					}
-				case funcAfterKeyword:
-					if len(ident) == 4 && string(ident) == "main" {
-						info.hasMainFunction = true
-					}
-					funcState = funcNone
-				case funcAfterReceiver:
-					if len(ident) == 4 && string(ident) == "main" {
-						info.hasMainFunction = true
-					}
-					funcState = funcNone
-				}
-				if info.hasMainFunction && !needEmbeds {
-					break
-				}
-			}
-			prevWasSemi = false
-			insertSemi = !isGoNonSemiKeyword(ident)
-			continue
-		}
-
-		if '0' <= b && b <= '9' {
-			i++
-			for i < n && (isGoASCIIIdent(source[i]) || source[i] == '.') {
-				if (source[i] == 'e' || source[i] == 'E' || source[i] == 'p' || source[i] == 'P') && i+1 < n && (source[i+1] == '+' || source[i+1] == '-') {
-					i += 2
-					continue
-				}
-				i++
-			}
-			prevWasSemi = false
-			insertSemi = true
-			if braceDepth == 0 && funcState != funcInReceiver {
-				funcState = funcNone
-			}
-			continue
-		}
-
-		prevWasSemi = false
-		insertSemi = false
-		if braceDepth == 0 && funcState != funcInReceiver {
-			funcState = funcNone
-		}
-		i++
-	}
-}
-
 // goFileInfo returns information about a .go file. It will parse part of the
 // file to determine the package name, imports, and build constraints.
 // If the file can't be read, an error will be logged, and partial information
@@ -903,6 +598,10 @@ func goFileInfoWithLogs(path, srcdir string) (fileInfo, []string) {
 
 	f, err := os.Open(info.path)
 	if err != nil {
+		if fi, statErr := os.Stat(info.path); statErr == nil && fi.IsDir() {
+			info.ext = unknownExt
+			return info, logs
+		}
 		logs = append(logs, fmt.Sprintf("%s: error reading go file: %v", info.path, err))
 		return info, logs
 	}
@@ -952,15 +651,7 @@ func goFileInfoWithLogs(path, srcdir string) (fileInfo, []string) {
 	}
 
 	importsEmbed := false
-	afterPkgOff := 0
-	pkgName, fastImports, fastEmbed, pkgOff, fastOK := parseGoHeaderFast(source, truncated)
-	if !fastOK && truncated {
-		if rerr := readRest(); rerr != nil {
-			logs = append(logs, fmt.Sprintf("%s: error reading go file: %v", info.path, rerr))
-			return info, logs
-		}
-		pkgName, fastImports, fastEmbed, pkgOff, fastOK = parseGoHeaderFast(source, false)
-	}
+	pkgName, fastImports, fastEmbed, _, fastOK := parseGoHeaderFast(source, truncated)
 	if fastOK {
 		info.packageName = pkgName
 		if info.isTest && strings.HasSuffix(info.packageName, "_test") {
@@ -969,7 +660,6 @@ func goFileInfoWithLogs(path, srcdir string) (fileInfo, []string) {
 		}
 		info.imports = fastImports
 		importsEmbed = fastEmbed
-		afterPkgOff = pkgOff
 	} else {
 		fset := token.NewFileSet()
 		pf, err := parser.ParseFile(fset, info.path, source, parser.ImportsOnly|parser.ParseComments|parser.SkipObjectResolution)
@@ -1047,21 +737,40 @@ func goFileInfoWithLogs(path, srcdir string) (fileInfo, []string) {
 				return info, logs
 			}
 		}
-		needMain := !info.isTest && info.packageName == "main"
-		lastEmbedOff := -1
-		if importsEmbed {
-			lastEmbedOff = bytes.LastIndex(source, []byte("//go:embed"))
+		fset := token.NewFileSet()
+		pf, err := parser.ParseFile(fset, info.path, source, parser.ParseComments|parser.SkipObjectResolution)
+		if err != nil {
+			logs = append(logs, fmt.Sprintf("%s: error reading go file: %v", info.path, err))
+			return info, logs
 		}
-		needEmbeds := lastEmbedOff >= 0
-		startOff := 0
-		if !needEmbeds && afterPkgOff > 0 && afterPkgOff <= len(source) {
-			startOff = afterPkgOff
+		for _, cg := range pf.Comments {
+			for _, c := range cg.List {
+				if !strings.HasPrefix(c.Text, "//go:embed") {
+					continue
+				}
+				args := c.Text[len("//go:embed"):]
+				p := c.Pos()
+				for len(args) > 0 && (args[0] == ' ' || args[0] == '\t') {
+					args = args[1:]
+					p++
+				}
+				args = strings.TrimSpace(args) // trim right side
+				pos := fset.Position(p)
+				embeds, err := parseGoEmbed(args, pos)
+				if err != nil {
+					logs = append(logs, fmt.Sprintf("%v: parsing //go:embed directive: %v", pos, err))
+					continue
+				}
+				info.embeds = append(info.embeds, embeds...)
+			}
 		}
-		if needMain && (!bytes.Contains(source[startOff:], []byte("main")) || !bytes.Contains(source[startOff:], []byte("func"))) {
-			needMain = false
-		}
-		if needMain || needEmbeds {
-			scanEmbedsAndMain(info.path, source, startOff, needMain, needEmbeds, lastEmbedOff, &info, &logs)
+		for _, decl := range pf.Decls {
+			if fdecl, ok := decl.(*ast.FuncDecl); ok {
+				if fdecl.Name.Name == "main" {
+					info.hasMainFunction = true
+					break
+				}
+			}
 		}
 	}
 

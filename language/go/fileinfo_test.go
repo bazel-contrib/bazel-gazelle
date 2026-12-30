@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -981,5 +982,70 @@ func TestFilterEmbedSubdirs(t *testing.T) {
 	}
 	if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: "*"}}); len(got) != len(subdirs) {
 		t.Errorf("* matched %v, want all %v", got, subdirs)
+	}
+}
+
+func TestGoFileInfoBodyDiagnosticsAndPositions(t *testing.T) {
+	dir := t.TempDir()
+	malformed := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(malformed, []byte("package main\nfunc main("), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, logs := goFileInfoWithLogs(malformed, dir)
+	if info.hasMainFunction || len(logs) == 0 {
+		t.Fatalf("info = %+v, diagnostics = %v", info, logs)
+	}
+	source := "package p\nimport _ \"embed\"\n//line mapped.go:100\n//go:embed data\nvar data string\n"
+	path := filepath.Join(dir, "embed.go")
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, logs = goFileInfoWithLogs(path, dir)
+	if len(logs) != 0 || len(info.embeds) != 1 {
+		t.Fatalf("info = %+v, logs = %v", info, logs)
+	}
+	if info.embeds[0].pos.Line != 100 || !strings.HasSuffix(info.embeds[0].pos.Filename, "mapped.go") {
+		t.Fatalf("position = %v", info.embeds[0].pos)
+	}
+}
+
+func TestFilterEmbedSubdirsCharacterClasses(t *testing.T) {
+	subdirs := []string{"a", "other"}
+	for _, pattern := range []string{"a[^x]b", "a[/]b", "a[.-0]b"} {
+		if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: pattern}}); len(got) != len(subdirs) {
+			t.Errorf("%q pruned %v", pattern, got)
+		}
+	}
+}
+
+func TestGoFileInfoUnreadableDirectorySymlink(t *testing.T) {
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	alias := filepath.Join(dir, "alias.go")
+	if err := os.Symlink(locked, alias); err != nil {
+		t.Skip(err)
+	}
+	info, logs := goFileInfoWithLogs(alias, dir)
+	if info.ext != unknownExt || len(logs) != 0 {
+		t.Fatalf("info = %+v, logs = %v", info, logs)
+	}
+}
+
+func BenchmarkGoFileInfoUnicodeBoundary(b *testing.B) {
+	dir := b.TempDir()
+	prefix := "package p\nfunc f() {}\n//"
+	source := prefix + strings.Repeat("a", goFileInitialReadSize-1-len(prefix)) + "é" + strings.Repeat("b", 1<<20)
+	path := filepath.Join(dir, "large.go")
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		goFileInfoWithLogs(path, dir)
 	}
 }
