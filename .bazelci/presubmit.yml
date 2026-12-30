@@ -97,6 +97,20 @@ tasks:
     - "//proto:proto_test"
     - "//..."
     - "@test_dep//..."
+  manifest_unicode:
+    name: Unicode manifest paths with Bazel ${{ bazel }}
+    platform: ubuntu2204
+    bazel: ${{ bazel }}
+    working_directory: tests/bcr/go_mod_unicode
+    test_targets:
+    - "//:manifest_test"
+  manifest_windows_unicode:
+    name: Windows manifest paths with non-ASCII output base
+    platform: windows
+    bazel: 7.*
+    working_directory: tests/bcr/go_mod
+    shell_commands:
+    - bazel --output_base=C:/manifest-résultat test //manifest:manifest_test
   macos_arm64_bzlmod:
     name: Mac OS Arm 64 with Bzlmod
     platform: macos_arm64

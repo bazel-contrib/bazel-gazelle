@@ -85,12 +85,6 @@ go_deps.gazelle_override(
 # Apply a patch to test the `module_override` tags.
 go_deps.module_override(
     patch_cmds = [
-        "echo 'const Patched = \"patched\"' >> fixture.go",
-    ],
-    path = "example.org/manifestfixture",
-)
-go_deps.module_override(
-    patch_cmds = [
         "echo 'const PatchCmdHello = \"patch_cmd_hello\"' >> require/require.go",
     ],
     patch_strip = 1,
@@ -180,7 +174,6 @@ use_repo(
     "org_example_collision_mangle",
     "org_example_collision_mangle_alt",
     "org_example_hello",
-    "org_example_manifestfixture",
     "org_example_proto_compat",
     "org_golang_google_genproto",
     "org_golang_google_genproto_googleapis_bytestream",

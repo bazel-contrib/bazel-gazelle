@@ -7,6 +7,9 @@ go_test(
     env = {
         "MODULE_MANIFEST": "$(rlocationpath @bazel_gazelle_go_mod_tidy_config//:modules.json)",
     },
-    tags = ["local"],
+    tags = [
+        "external",
+        "local",
+    ],
     deps = ["@my_rules_go//go/runfiles"],
 )

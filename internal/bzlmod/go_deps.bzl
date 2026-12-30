@@ -53,7 +53,9 @@ def _go_mod_tidy_config_impl(ctx):  # type: (repository_ctx) -> None
         module = json.decode(encoded)
         module["dir"] = str(ctx.path(marker).dirname.dirname)
         modules.append(module)
-    ctx.file("modules.json", json.encode_indent(modules), legacy_utf8 = False)
+
+    # Bazel 7 paths contain UTF-8 bytes on Unix and Unicode characters on Windows.
+    ctx.file("modules.json", json.encode_indent(modules), legacy_utf8 = ctx.os.name.startswith("windows"))
     ctx.file("BUILD.bazel", "exports_files(['modules.json'])\n")
 
 _go_mod_tidy_config = repository_rule(

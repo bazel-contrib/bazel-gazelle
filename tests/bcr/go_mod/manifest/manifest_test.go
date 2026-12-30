@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
@@ -20,40 +19,24 @@ func TestPatchedModuleManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var modules []struct {
-		Path    string
-		Dir     string
-		Replace string
-	}
+	var modules []struct{ Path, Dir string }
 	if err := json.Unmarshal(content, &modules); err != nil {
 		t.Fatal(err)
 	}
-	seen := make(map[string]bool)
 	for _, module := range modules {
-		var source, patched string
-		switch module.Path {
-		case "github.com/stretchr/testify":
-			source = filepath.Join("require", "require.go")
-			patched = `const PatchCmdHello = "patch_cmd_hello"`
-		case "example.org/manifestfixture":
-			if !strings.HasSuffix(filepath.ToSlash(module.Replace), "/café") {
-				t.Fatalf("non-ASCII replacement path was corrupted: %q", module.Replace)
-			}
-			source = "fixture.go"
-			patched = `const Patched = "patched"`
-		default:
+		if module.Path != "github.com/stretchr/testify" {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(module.Dir, source))
+		content, err := os.ReadFile(filepath.Join(module.Dir, "require", "require.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(content, []byte(patched)) {
-			t.Fatal("manifest directory does not contain the patched module source")
+		for _, patched := range []string{`const Hello = "hello"`, `const PatchCmdHello = "patch_cmd_hello"`} {
+			if !bytes.Contains(content, []byte(patched)) {
+				t.Fatalf("manifest directory does not contain patched source: missing %s", patched)
+			}
 		}
-		seen[module.Path] = true
+		return
 	}
-	if len(seen) != 2 {
-		t.Fatalf("patched modules missing from manifest: found %v", seen)
-	}
+	t.Fatal("patched module missing from manifest")
 }

@@ -1,0 +1,19 @@
+load("@my_rules_go//go:def.bzl", "go_test")
+
+go_test(
+    name = "manifest_test",
+    srcs = ["manifest_test.go"],
+    data = ["@bazel_gazelle_go_mod_tidy_config//:modules.json"],
+    env = {
+        "MODULE_MANIFEST": "$(rlocationpath @bazel_gazelle_go_mod_tidy_config//:modules.json)",
+    },
+    tags = [
+        "external",
+        "local",
+    ],
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = ["@my_rules_go//go/runfiles"],
+)
