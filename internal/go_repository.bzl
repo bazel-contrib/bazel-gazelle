@@ -14,7 +14,7 @@
 
 load("@bazel_tools//tools/build_defs/repo:utils.bzl", "patch", "read_user_netrc", "use_netrc")
 load("//internal:common.bzl", "env_execute", "executable_extension", "repository_config_input_path", "watch")
-load("//internal:env.bzl", "host_network_env", "host_vcs_env", "parse_go_env_file", "read_go_env_file", "resolve_go_env")
+load("//internal:env.bzl", "host_network_env", "host_vcs_env", "read_go_env_file")
 
 _DOC = """
 `go_repository` downloads a Go project and generates build files with Gazelle
@@ -143,8 +143,7 @@ def _go_repository_impl(ctx):  # type: (repository_ctx) -> Any
         # This is configured via gazelle_dependencies go_env and go_env_inherit.
         go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
     go_env_cache = ctx.path(go_env_label)
-    if not ctx.attr.internal_only_do_not_use_has_go_env:
-        watch(ctx, go_env_cache)
+    watch(ctx, go_env_cache)
     go_repository_cache_go_env = Label("@bazel_gazelle_go_repository_cache//:go.env")
     watch(ctx, str(ctx.path(go_repository_cache_go_env)))
 
@@ -237,13 +236,7 @@ def _go_repository_impl(ctx):  # type: (repository_ctx) -> Any
     else:
         fail("one of urls, commit, tag, or version must be specified")
 
-    if ctx.attr.internal_only_do_not_use_has_go_env:
-        env = resolve_go_env(
-            ctx,
-            parse_go_env_file(ctx, go_repository_cache_go_env) | ctx.attr.internal_only_do_not_use_go_env,
-            go_repository_cache_go_env,
-        )
-    elif is_module_extension_repo:
+    if is_module_extension_repo:
         env = read_go_env_file(
             ctx,
             go_env_cache,
@@ -732,7 +725,5 @@ go_repository = repository_rule(
             """,
         ),
         "internal_only_do_not_use_apparent_name": attr.string(doc = "Internal usage only"),
-        "internal_only_do_not_use_go_env": attr.string_dict(doc = "Internal usage only"),
-        "internal_only_do_not_use_has_go_env": attr.bool(doc = "Internal usage only"),
     },
 )

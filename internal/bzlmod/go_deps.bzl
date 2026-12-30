@@ -273,8 +273,6 @@ def go_deps_impl(module_ctx):  # type: (module_ctx) -> Any
             "importpath": go_module.importpath,
             "debug_mode": config_tag != None and config_tag.debug_mode,
             "internal_only_do_not_use_apparent_name": go_module.repo_name,
-            "internal_only_do_not_use_go_env": go_env_overrides,
-            "internal_only_do_not_use_has_go_env": True,
         }
         archive_override = archive_overrides.get(go_module.importpath)
         if archive_override:

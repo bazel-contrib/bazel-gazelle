@@ -79,7 +79,7 @@ def compute_env(
     Computes the environment to use for Go toolchain invocations
 
     The Go SDK is resolved and 'go env' runs here only for the full host cache.
-    The host module cache is located without materializing the SDK. A
+    The host module cache is resolved only when a Go tool runs. A
     path in the Go SDK repo materializes all of it, and a build whose
     go_repository repos come from the repo contents cache doesn't otherwise
     need it. Go's own settings that affect module downloads
@@ -124,10 +124,6 @@ def compute_env(
         go_root = path_str(ctx.path(go_sdk_label).dirname)
         go_tool = go_root + "/bin/go" + executable_extension(ctx)
         host_env = _run_go_env(ctx, go_tool, ["GOPATH", "GOCACHE", "GOMODCACHE"])
-    if ctx.getenv("GO_REPOSITORY_USE_HOST_MODCACHE") == "1":
-        go_mod_cache = _host_go_mod_cache(ctx)
-        if not go_mod_cache:
-            fail("GOMODCACHE must be set when GO_REPOSITORY_USE_HOST_MODCACHE is enabled.")
     if ctx.getenv("GO_REPOSITORY_USE_HOST_CACHE") == "1":
         go_mod_cache = host_env.get("GOMODCACHE")
         go_path = host_env.get("GOPATH")
@@ -172,66 +168,6 @@ def compute_env(
     ))
 
     return cache_env
-
-def _host_go_mod_cache(ctx):  # type: (repository_ctx | module_ctx) -> str
-    """Returns the go command's GOMODCACHE without running it.
-
-    Running 'go env' needs the Go SDK on disk, and resolving the SDK's path
-    forces Bazel to materialize the whole SDK repo even when it comes from the
-    remote repo contents cache. This follows the go command's own lookup:
-    the environment, then the 'go env -w' file, then GOPATH, then ~/go.
-    """
-    value = ctx.getenv("GOMODCACHE")
-    if value:
-        return value
-    file_env = _read_goenv_file(ctx)
-    if file_env.get("GOMODCACHE"):
-        return file_env["GOMODCACHE"]
-    windows = ctx.os.name.startswith("windows")
-    go_path = ctx.getenv("GOPATH") or file_env.get("GOPATH", "")
-    if go_path:
-        first = go_path.split(";" if windows else ":")[0]
-        if first:
-            return first + "/pkg/mod"
-    home = ctx.getenv("USERPROFILE" if windows else "HOME")
-    if not home:
-        return ""
-    return home + "/go/pkg/mod"
-
-def _read_goenv_file(ctx):  # type: (repository_ctx | module_ctx) -> dict[str, str]
-    """Parses the file 'go env -w' writes; see os.UserConfigDir."""
-    path = ctx.getenv("GOENV")
-    if path == "off":
-        return {}
-    if not path:
-        if ctx.os.name.startswith("windows"):
-            base = ctx.getenv("APPDATA")
-        elif ctx.os.name == "mac os x":
-            home = ctx.getenv("HOME")
-            base = home + "/Library/Application Support" if home else ""
-        else:
-            base = ctx.getenv("XDG_CONFIG_HOME")
-            if not base:
-                home = ctx.getenv("HOME")
-                base = home + "/.config" if home else ""
-        if not base:
-            return {}
-        path = base + "/go/env"
-
-    # Reject relative POSIX paths before ctx.path resolves them against the repo
-    # directory (repository_ctx) or rejects them (module_ctx).
-    if not ctx.os.name.startswith("windows") and not path.startswith("/"):
-        return {}
-    goenv = ctx.path(path)
-    watch(ctx, goenv)
-    if not goenv.exists:
-        return {}
-    env = {}
-    for line in ctx.read(goenv).splitlines():
-        key, sep, value = line.partition("=")
-        if sep and key.strip() in ("GOMODCACHE", "GOPATH"):
-            env[key.strip()] = value.strip()
-    return env
 
 def host_network_env(environ):
     """
@@ -284,13 +220,10 @@ def host_vcs_env(environ):
 
 def write_go_env_file(ctx, env_dict):  # type: (repository_ctx, dict[str, str]) -> None
     """Writes a go.env file that can be read by Go or read_go_env_file"""
-    env_dict = dict(env_dict)
-    go_mod_cache = env_dict.pop("GOMODCACHE", "")
-    ctx.file("gomodcache", go_mod_cache)
     env_content = "\n".join([
         "{k}='{v}'\n".format(k = k, v = v)
         for k, v in env_dict.items()
-        if k != "GOROOT"  # avoid writing absolute path; see compute_env
+        if k not in ("GOROOT", "GOMODCACHE")  # host paths are resolved when tools run
     ])
     ctx.file("go.env", env_content)
 
@@ -339,7 +272,7 @@ def resolve_env(ctx, direct = {}, inherit = [], reserved = []):
 
     return env
 
-def _run_go_env(ctx, go_tool, vars):
+def _run_go_env(ctx, go_tool, vars):  # type: (repository_ctx | module_ctx, str, list[str]) -> dict[str, str]
     """
     Runs 'go env' to find Go's opinion on what an environment variable should be
 
@@ -355,7 +288,8 @@ def _run_go_env(ctx, go_tool, vars):
     # Watch the go_tool and environment variables since they affect the output.
     watch(ctx, go_tool)
     for var in vars:
-        ctx.getenv(var)
+        if var != "GOMODCACHE":
+            ctx.getenv(var)
 
     # go_repository runs this after it extracts an archive into the working
     # directory. Don't let a go.mod file there select another toolchain.
@@ -452,16 +386,12 @@ def resolve_go_env(ctx, env, cache_dir_file):  # type: (repository_ctx | module_
     # explicitly from 'go env', which honors 'go env -w'. GOROOT was resolved
     # above, so the SDK is already needed here.
     missing = [key for key in GO_DOWNLOAD_SETTINGS if key not in env]
+    if "GOMODCACHE" not in env and (ctx.getenv("GO_REPOSITORY_USE_HOST_MODCACHE") == "1" or ctx.getenv("GO_REPOSITORY_USE_HOST_CACHE") == "1"):
+        missing.append("GOMODCACHE")
     if missing and env.get("GOROOT"):
         go_tool = env["GOROOT"] + "/bin/go" + executable_extension(ctx)
         env.update(_run_go_env(ctx, go_tool, missing))
     cache_dir = path_str(ctx.path(cache_dir_file).dirname)
-    if "GOMODCACHE" not in env:
-        cache_path = ctx.path(cache_dir + "/gomodcache")
-        if cache_path.exists:
-            value = ctx.read(cache_path, watch = "no").strip()
-            if value:
-                env["GOMODCACHE"] = value
     env.setdefault("GOPATH", cache_dir)
     env.setdefault("GOCACHE", cache_dir + "/gocache")
 

@@ -185,14 +185,8 @@ def _run_go_deps_instance(env, expect, case, instance_name, isolated, isolate_mo
             fail("test case {} ({}): go_deps_impl did not return extension metadata".format(case.name, instance_name))
 
     for repo in module_ctx._state.repos.values():
-        if not hasattr(repo, "importpath"):
-            continue
-        asserts.true(env, repo.internal_only_do_not_use_has_go_env)
-        asserts.equals(
-            env,
-            module_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
-            repo.internal_only_do_not_use_go_env,
-        )
+        asserts.false(env, hasattr(repo, "internal_only_do_not_use_has_go_env"))
+        asserts.false(env, hasattr(repo, "internal_only_do_not_use_go_env"))
 
     # Every printed message must be expected by the test case so that
     # spurious warnings don't go unnoticed.
