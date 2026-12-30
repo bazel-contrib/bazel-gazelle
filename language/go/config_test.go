@@ -567,3 +567,40 @@ func TestSplitValue(t *testing.T) {
 
 	}
 }
+
+func TestRepositoryConfigInputsEmptyVisibilityPrefix(t *testing.T) {
+	dir, cleanup := testtools.CreateFiles(t, []testtools.FileSpec{
+		{Path: "MODULE.bazel"},
+		{Path: "BUILD.bazel"},
+		{Path: "widget.proto", Content: `syntax = "proto3";
+package widget;
+option go_package = "internal/widget";
+message Widget {}
+`},
+		{Path: "repos.WORKSPACE", Content: `go_repository(name = "consumer", importpath = "example.com/consumer")
+go_repository(name = "dep", importpath = "unrelated.dev/dep")
+`},
+	})
+	defer cleanup()
+	inputsPath := filepath.Join(dir, ".config_inputs")
+	if err := gazelleupdate.Run(t.Context(), []language.Language{proto.NewV2(), NewV2()}, dir, []string{
+		"-go_repository_mode", "-go_prefix=example.com/consumer", "-external=static",
+		"-repo_config=" + filepath.Join(dir, "repos.WORKSPACE"), "-go_repository_config_inputs=" + inputsPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	build, err := os.ReadFile(filepath.Join(dir, "BUILD.bazel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(build), "@dep//:__subpackages__") {
+		t.Fatalf("expected configured repository in internal visibility:\n%s", build)
+	}
+	data, err := os.ReadFile(inputsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains("\n"+string(data)+"\n", "\n*\n") {
+		t.Fatalf("configuration inputs = %q; want full-config marker", data)
+	}
+}

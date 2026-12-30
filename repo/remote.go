@@ -66,9 +66,10 @@ type RemoteCache struct {
 
 	root, remote, head, mod, modVersion remoteCacheMap
 
-	tmpOnce sync.Once
-	tmpDir  string
-	tmpErr  error
+	tmpOnce  sync.Once
+	tmpDirMu sync.Mutex
+	tmpDir   string
+	tmpErr   error
 }
 
 // remoteCacheMap is a thread-safe, idempotent cache. It is used to store
@@ -489,6 +490,9 @@ func defaultModInfo(rc *RemoteCache, importPath string) (modPath string, err err
 		}
 	}()
 
+	rc.tmpDirMu.Lock()
+	defer rc.tmpDirMu.Unlock()
+
 	goTool := findGoTool()
 	env := append(os.Environ(), "GO111MODULE=on")
 
@@ -556,6 +560,9 @@ func defaultModVersionInfo(rc *RemoteCache, modPath, query string) (version, sum
 			err = fmt.Errorf("finding module version and sum for %s@%s: %v", modPath, query, cleanCmdError(err))
 		}
 	}()
+
+	rc.tmpDirMu.Lock()
+	defer rc.tmpDirMu.Unlock()
 
 	goTool := findGoTool()
 	cmd := exec.Command(goTool, "mod", "download", "-json", "--", modPath+"@"+query)

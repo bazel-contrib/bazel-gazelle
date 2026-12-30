@@ -155,7 +155,7 @@ def _go_deps_test_impl(ctx):
 
     return unittest.end(env)
 
-def _run_go_deps_instance(env, expect, case, instance_name, isolated, isolate_module = None):
+def _run_go_deps_instance(env, expect, case, instance_name, isolated, isolate_module = None):  # type: (Any, Any, Any, str, bool, Any) -> None
     if instance_name not in case.want:
         if isolated:
             fail("test case {}: missing want for isolated instance {}".format(case.name, instance_name))
@@ -183,6 +183,16 @@ def _run_go_deps_instance(env, expect, case, instance_name, isolated, isolate_mo
             ))
         if metadata == None:
             fail("test case {} ({}): go_deps_impl did not return extension metadata".format(case.name, instance_name))
+
+    for repo in module_ctx._state.repos.values():
+        if not hasattr(repo, "importpath"):
+            continue
+        asserts.true(env, repo.internal_only_do_not_use_has_go_env)
+        asserts.equals(
+            env,
+            module_ctx._state.repos["bazel_gazelle_go_repository_config"].go_env_overrides,
+            repo.internal_only_do_not_use_go_env,
+        )
 
     # Every printed message must be expected by the test case so that
     # spurious warnings don't go unnoticed.
@@ -583,6 +593,7 @@ def _make_mock_path(case, name, basename, dirname, exists, is_dir):
 def _mock_module_ctx_declare_repo(state, rule, *, name, **kwargs):
     if name in state.repos:
         fail("test case {}: repo '{}' declared multiple times".format(state.case.name, name))
+
     # Mock paths are relative to the test directory. Match the converter's
     # /test prefix for absolute paths reported by Go in slow mode.
     local_path = kwargs.get("local_path")
