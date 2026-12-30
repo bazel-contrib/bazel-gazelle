@@ -22,6 +22,10 @@ import (
 )
 
 func copyTree(destRoot, srcRoot string) error {
+	return copyTreeWithMode(destRoot, srcRoot, 0)
+}
+
+func copyTreeWithMode(destRoot, srcRoot string, cloneMode os.FileMode) error {
 	return filepath.Walk(srcRoot, func(src string, info os.FileInfo, e error) (err error) {
 		if e != nil {
 			return e
@@ -47,22 +51,33 @@ func copyTree(destRoot, srcRoot string) error {
 				return err
 			}
 		case info.Mode().IsRegular():
-			r, err := os.Open(src)
-			if err != nil {
-				return err
-			}
-			defer r.Close()
-			w, err := os.Create(dest)
-			if err != nil {
-				return err
-			}
-			defer func() {
-				if cerr := w.Close(); err == nil && cerr != nil {
-					err = cerr
-				}
-			}()
-			_, err = io.Copy(w, r)
+			err = copyFile(dest, src, info, cloneMode)
 		}
 		return err
 	})
+}
+
+var cloneFile = platformCloneFile
+
+func copyFile(dest, src string, info os.FileInfo, cloneMode os.FileMode) (err error) {
+	if cloneMode != 0 && cloneFile(src, dest, info) == nil {
+		// Match newly created files regardless of module-cache permissions.
+		return os.Chmod(dest, cloneMode)
+	}
+	r, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	w, err := os.Create(dest)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := w.Close(); err == nil && cerr != nil {
+			err = cerr
+		}
+	}()
+	_, err = io.Copy(w, r)
+	return err
 }

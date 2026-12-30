@@ -9,6 +9,8 @@ GO_REPOSITORY_TOOLS_SRCS = [
     Label("//cmd/autogazelle:server_unix.go"),
     Label("//cmd/fetch_repo:BUILD.bazel"),
     Label("//cmd/fetch_repo:clean.go"),
+    Label("//cmd/fetch_repo:clone_file_darwin.go"),
+    Label("//cmd/fetch_repo:clone_file_other.go"),
     Label("//cmd/fetch_repo:copy_tree.go"),
     Label("//cmd/fetch_repo:errorscompat.go"),
     Label("//cmd/fetch_repo:go_mod_download.go"),
