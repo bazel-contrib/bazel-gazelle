@@ -194,27 +194,48 @@ func TestMappedLoadsOverrideWithoutMutatingCatalog(t *testing.T) {
 	}
 }
 
-type v1PackageLoadTestLanguage struct{ mapKindTestLanguage }
-
-func (v1PackageLoadTestLanguage) GenerateRules(args languagev1.GenerateArgs) languagev1.GenerateResult {
-	return languagev1.GenerateResult{
-		Gen:   []*rule.Rule{rule.NewRule("generated", "target")},
-		Loads: []rule.LoadInfo{{Name: "//tools:legacy.bzl", Symbols: []string{"generated"}}},
+func TestUnusedMappedKindDoesNotOverrideUsedLoad(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"WORKSPACE":       "",
+		"BUILD.bazel":     "# gazelle:map_kind source_proto wrapped //tools:proto.bzl\n",
+		"app/BUILD.bazel": "# gazelle:map_kind source_library wrapped //tools:wrapper.bzl\n",
+	}
+	for path, content := range files {
+		path = filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := Run(t.Context(), []language.Language{unusedMappingTestLanguage{}}, dir, []string{"-r", "-index=all", "-strict"}); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(filepath.Join(dir, "app", "BUILD.bazel"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), `load("//tools:wrapper.bzl", "wrapped")`) || strings.Contains(string(content), "//tools:proto.bzl") {
+			t.Fatalf("unused mapping overrode generated rule: %s", content)
+		}
 	}
 }
-func TestV1GeneratedLoadsForwarded(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o600); err != nil {
-		t.Fatal(err)
+
+type unusedMappingTestLanguage struct{}
+
+func (unusedMappingTestLanguage) Name() string { return "unused_mapping_test" }
+func (unusedMappingTestLanguage) Kinds() []rule.KindInfo {
+	return []rule.KindInfo{{Name: "source_library"}, {Name: "source_proto"}}
+}
+func (unusedMappingTestLanguage) Generate(_ context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
+	if args.Rel != "app" {
+		return language.GenerateResult{}, nil
 	}
-	if err := Run(t.Context(), []language.Language{compat.LanguageV2(v1PackageLoadTestLanguage{mapKindTestLanguage{indexed: new(bool)}})}, dir, nil); err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(filepath.Join(dir, "BUILD.bazel"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(content), `load("//tools:legacy.bzl", "generated")`) {
-		t.Fatalf("missing v1 load: %s", content)
-	}
+	return language.GenerateResult{
+		Gen:   []*rule.Rule{rule.NewRule("source_library", "target")},
+		Empty: []*rule.Rule{rule.NewRule("source_proto", "unused")},
+	}, nil
 }

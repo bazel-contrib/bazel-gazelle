@@ -1,0 +1,12 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_test")
+
+go_test(
+    name = "generated_loads_compat_test",
+    srcs = ["generated_loads_compat_test.go"],
+    deps = [
+        "//language",
+        "//v2/compat",
+        "//v2/language",
+        "//v2/rule",
+    ],
+)

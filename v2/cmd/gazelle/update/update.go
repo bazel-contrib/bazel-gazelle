@@ -336,6 +336,7 @@ type visitRecord struct {
 	// mappedKinds are mapped kinds used during this visit.
 	mappedKinds    []config.MappedKind
 	mappedKindInfo map[string]rule.KindInfo
+	emptyKindLoads []rule.LoadInfo
 
 	// aliasedKinds maps wrapper macro names to the kind they wrap, with
 	// map_kind replacements already applied. See resolveAliasMap.
@@ -563,6 +564,7 @@ func Run(
 		var (
 			mappedKinds    []config.MappedKind
 			mappedKindInfo = make(map[string]rule.KindInfo)
+			emptyKindLoads []rule.LoadInfo
 		)
 		// We apply map_kind to all rules, including pre-existing ones.
 		var allRules []*rule.Rule
@@ -617,7 +619,7 @@ func Run(
 		for _, r := range empty {
 			if repl, ok := c.KindMap[r.Kind()]; ok {
 				mappedKindInfo[repl.KindName] = kinds[r.Kind()]
-				mappedKinds = append(mappedKinds, repl)
+				emptyKindLoads = append(emptyKindLoads, rule.LoadInfo{Name: repl.KindLoad, Symbols: []string{repl.KindName}})
 				mrslv.MappedKind(rel, repl)
 				r.SetKind(repl.KindName)
 			}
@@ -659,6 +661,7 @@ func Run(
 			file:           f,
 			mappedKinds:    mappedKinds,
 			mappedKindInfo: mappedKindInfo,
+			emptyKindLoads: emptyKindLoads,
 			aliasedKinds:   aliasedKinds,
 		})
 
@@ -747,8 +750,9 @@ func Run(
 	loadFixer := merger.NewLoadFixer(loads)
 	for _, v := range visits {
 		fileLoadFixer := loadFixer
-		if len(v.loads) > 0 || len(v.mappedKinds) > 0 {
-			fileLoads := append(append([]rule.LoadInfo(nil), loads...), v.loads...)
+		if len(v.loads) > 0 || len(v.mappedKinds) > 0 || len(v.emptyKindLoads) > 0 {
+			// Deletion candidates may add known symbols without overriding used loads.
+			fileLoads := append(append(append([]rule.LoadInfo(nil), v.emptyKindLoads...), loads...), v.loads...)
 			if len(v.mappedKinds) > 0 {
 				fileLoads = applyKindMappings(v.mappedKinds, fileLoads)
 			}
