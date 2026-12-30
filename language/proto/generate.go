@@ -20,14 +20,17 @@ import (
 	"fmt"
 	"log"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
 	gazelleconfig "github.com/bazelbuild/bazel-gazelle/config"
+	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/language"
 	"github.com/bazel-contrib/bazel-gazelle/v2/merger"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	bzl "github.com/bazel-contrib/buildtools/v10/build"
 )
 
 func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
@@ -90,6 +93,9 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 			res.Gen = append(res.Gen, r)
 		}
 	}
+	if pc.Mode == FileMode {
+		resolveNameClashes(c, args.File, res.Gen)
+	}
 	sort.SliceStable(res.Gen, func(i, j int) bool {
 		return res.Gen[i].Name() < res.Gen[j].Name()
 	})
@@ -100,6 +106,80 @@ func (*protoLang) Generate(ctx context.Context, args language.GenerateArgs) (lan
 	res.Empty = append(res.Empty, generateEmpty(args.File, regularProtoFiles, genProtoFiles)...)
 	res.RelsToIndex = buildRelsToIndex(pc, pkgs)
 	return res, nil
+}
+
+// resolveNameClashes changes names in file mode if several files got the same one.
+// RuleName only uses the part of a file name after the last dot, so
+// "order.v1.proto" and "user.v1.proto" both get "v1_proto". If this would add two
+// rules named "v1_proto", they get the long names "order_v1_proto" and
+// "user_v1_proto" instead, unless these are already used. If "v1_proto" was generated
+// for another file, a file with a generated "order_v1_proto" keeps using that, but only
+// if the build file has no "# keep" comments.
+func resolveNameClashes(c *config.Config, f *rule.File, gen []*rule.Rule) {
+	if m, ok := c.KindMap[protoLibraryKind.Name]; ok && m.KindName != protoLibraryKind.Name {
+		return // existing rules are only matched after the kind is replaced
+	}
+	existing := make(map[string]*rule.Rule)
+	hasRule := make(map[string]bool) // files that are the only source of a rule
+	hasKeep := false
+	if f != nil {
+		bzl.Walk(f.File, func(e bzl.Expr, _ []bzl.Expr) {
+			hasKeep = hasKeep || rule.ShouldKeep(e)
+		})
+		for _, r := range f.Rules {
+			existing[r.Name()] = r
+			if srcs := r.AttrStrings("srcs"); len(srcs) == 1 {
+				hasRule[srcs[0]] = true
+			}
+		}
+	}
+
+	longNames := make([]string, len(gen))
+	used := make(map[string]int)         // uses as a current or long name
+	added := make(map[string]int)        // number of new rules with this name
+	owner := make(map[string]*rule.Rule) // rule for the file in the existing rule
+	for i, r := range gen {
+		name, src := r.Name(), r.AttrStrings("srcs")[0]
+		longNames[i] = RuleName(strings.ReplaceAll(strings.TrimSuffix(src, ".proto"), ".", "_"))
+		used[name]++
+		used[longNames[i]]++
+		if existing[name] == nil && !hasRule[src] {
+			added[name]++
+		}
+		if !hasKeep && isGenerated(c, existing, name, r) {
+			owner[name] = r
+		}
+	}
+	for i, r := range gen {
+		name, long := r.Name(), longNames[i]
+		goName := strings.TrimSuffix(long, "_proto") + "_go_proto"
+		free := existing[long] == nil && existing[goName] == nil && used[goName] == 0
+		isNew := added[name] > 1 && !hasRule[r.AttrStrings("srcs")[0]]
+		isOther := owner[name] != nil && owner[name] != r
+		if used[long] == 1 && (isNew && free || isOther && isGenerated(c, existing, long, r)) {
+			r.SetName(long)
+		}
+	}
+}
+
+// isGenerated returns whether the rule with this name looks like it was generated for
+// the file in gen: srcs only has this file, and a Go rule with the matching name belongs
+// to it.
+func isGenerated(c *config.Config, existing map[string]*rule.Rule, name string, gen *rule.Rule) bool {
+	old, goRule := existing[name], existing[strings.TrimSuffix(name, "_proto")+"_go_proto"]
+	if old == nil || old.Kind() != protoLibraryKind.Name && c.AliasMap[old.Kind()] != protoLibraryKind.Name {
+		return false
+	}
+	if goRule != nil && goRule.AttrString("proto") != ":"+name && !slices.Contains(goRule.AttrStrings("protos"), ":"+name) {
+		return false
+	}
+	for _, key := range []string{"import_prefix", "strip_import_prefix"} {
+		if (old.Attr(key) == nil) != (gen.Attr(key) == nil) || old.AttrString(key) != gen.AttrString(key) {
+			return false
+		}
+	}
+	srcs, ok := old.Attr("srcs").(*bzl.ListExpr)
+	return ok && len(srcs.List) == 1 && slices.Equal(old.AttrStrings("srcs"), gen.AttrStrings("srcs"))
 }
 
 // RuleName returns a name for a proto_library derived from the given strings.
