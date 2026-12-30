@@ -940,6 +940,10 @@ func FuzzGoHeaderMatchesParser(f *testing.F) {
 		"// comment\npackage p\nimport \"C\"\n",
 		"package 日本語\nimport \"fmt\"\n",
 		"package p\nimport \"invalid\n",
+		"package p\nimport (\"x\"\n;\"y\")\n",
+		"package p\n// \uFEFF\nimport \"x\"\n",
+		"package p\nimport `x\uFEFF`\n",
+		"\uFEFFpackage p\nimport \"x\"\n",
 	} {
 		f.Add(source)
 	}
@@ -1015,6 +1019,9 @@ func TestFilterEmbedSubdirsCharacterClasses(t *testing.T) {
 		if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: pattern}}); len(got) != len(subdirs) {
 			t.Errorf("%q pruned %v", pattern, got)
 		}
+	}
+	if got := filterEmbedSubdirs(subdirs, []fileEmbed{{path: "a/[ab].txt"}}); len(got) != 1 || got[0] != "a" {
+		t.Errorf("nested character class matched %v, want [a]", got)
 	}
 }
 

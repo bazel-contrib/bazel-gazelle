@@ -401,6 +401,9 @@ func consumeGoStmtTerm(src []byte, i int, allowRParen bool) (newI int, hitRParen
 		return i, false, false
 	}
 	if i < len(src) && src[i] == ';' {
+		if sawNL {
+			return i, false, false
+		}
 		return i + 1, false, true
 	}
 	if allowRParen && i < len(src) && src[i] == ')' {
@@ -417,7 +420,7 @@ func consumeGoStmtTerm(src []byte, i int, allowRParen bool) (newI int, hitRParen
 // cgo imports ("C"), non-ASCII identifiers, escaped import strings, or syntax
 // edge cases so callers fall back to go/parser.ParseFile.
 func parseGoHeaderFast(source []byte, truncated bool) (pkgName string, imports []string, importsEmbed bool, afterImportsOff int, ok bool) {
-	if bytes.IndexByte(source, 0) >= 0 || !utf8.Valid(source) {
+	if bytes.IndexByte(source, 0) >= 0 || bytes.Contains(source, []byte("\xef\xbb\xbf")) || !utf8.Valid(source) {
 		return "", nil, false, 0, false
 	}
 	i, _, ok := skipGoWSAndComments(source, 0)
@@ -633,19 +636,17 @@ func goFileInfoWithLogs(path, srcdir string) (fileInfo, []string) {
 		if !truncated {
 			return nil
 		}
-		var full []byte
+		var full bytes.Buffer
+		capacity := n + bytes.MinRead
 		if fi, statErr := f.Stat(); statErr == nil && fi.Size() > int64(n) && fi.Size() < 1<<30 {
-			full = make([]byte, n, int(fi.Size())+1)
-			copy(full, buf[:n])
-		} else {
-			full = append([]byte(nil), buf[:n]...)
+			capacity = int(fi.Size()) + bytes.MinRead
 		}
-		rest, rerr := io.ReadAll(f)
-		if rerr != nil {
-			return rerr
+		full.Grow(capacity)
+		full.Write(buf[:n])
+		if _, err := full.ReadFrom(f); err != nil {
+			return err
 		}
-		full = append(full, rest...)
-		source = full
+		source = full.Bytes()
 		truncated = false
 		return nil
 	}

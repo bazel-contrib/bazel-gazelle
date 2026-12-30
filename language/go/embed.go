@@ -156,12 +156,12 @@ func filterEmbedSubdirs(subdirs []string, embeds []fileEmbed) []string {
 	firstPatterns := make([]string, 0, len(embeds))
 	for _, e := range embeds {
 		glob := strings.TrimPrefix(e.path, "all:")
+		if i := strings.IndexByte(glob, '/'); i >= 0 {
+			glob = glob[:i]
+		}
 		// Character classes may match separators in the resolver.
 		if strings.Contains(glob, "[") {
 			return subdirs
-		}
-		if i := strings.IndexByte(glob, '/'); i >= 0 {
-			glob = glob[:i]
 		}
 		if glob == "" || glob == "." || glob == "*" {
 			return subdirs
