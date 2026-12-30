@@ -19,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"golang.org/x/tools/go/vcs"
@@ -413,5 +414,50 @@ func TestModVersion(t *testing.T) {
 				t.Errorf("sum: got %q; want %q", sum, tc.wantSum)
 			}
 		})
+	}
+}
+
+func TestModInfoListsBeforeGet(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake go tool is a shell script")
+	}
+	// The fake go tool knows the module only after "go get".
+	goroot := t.TempDir()
+	calls := filepath.Join(goroot, "calls")
+	script := `#!/bin/sh
+echo "$1" >>"$GOROOT/calls"
+if [ "$1" = get ]; then
+  : >"$GOROOT/required"
+  exit 0
+fi
+[ -e "$GOROOT/required" ] || exit 1
+echo example.com/mod
+`
+	if err := os.Mkdir(filepath.Join(goroot, "bin"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goroot, "bin", "go"), []byte(script), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOROOT", goroot)
+
+	rc, cleanup := NewRemoteCache(nil)
+	defer cleanup()
+	for _, imp := range []string{"example.com/mod/a", "example.com/mod/b"} {
+		got, err := rc.ModInfo(imp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "example.com/mod" {
+			t.Errorf("ModInfo(%q) = %q; want %q", imp, got, "example.com/mod")
+		}
+	}
+
+	got, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "list\nget\nlist\nlist\n"; string(got) != want {
+		t.Errorf("go commands run: got %q; want %q", got, want)
 	}
 }

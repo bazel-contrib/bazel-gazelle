@@ -492,6 +492,19 @@ func defaultModInfo(rc *RemoteCache, importPath string) (modPath string, err err
 	goTool := findGoTool()
 	env := append(os.Environ(), "GO111MODULE=on")
 
+	list := func() ([]byte, error) {
+		cmd := exec.Command(goTool, "list", "-find", "-f", "{{.Module.Path}}", "--", importPath)
+		cmd.Dir = rc.tmpDir
+		cmd.Env = env
+		return cmd.Output()
+	}
+
+	// An earlier "go get" may already have required the module providing this
+	// package. "go list" can then answer by itself, which is much faster.
+	if out, err := list(); err == nil {
+		return strings.TrimSpace(string(out)), nil
+	}
+
 	cmd := exec.Command(goTool, "get", "-d", "--", importPath)
 	cmd.Dir = rc.tmpDir
 	cmd.Env = env
@@ -499,10 +512,7 @@ func defaultModInfo(rc *RemoteCache, importPath string) (modPath string, err err
 		return "", err
 	}
 
-	cmd = exec.Command(goTool, "list", "-find", "-f", "{{.Module.Path}}", "--", importPath)
-	cmd.Dir = rc.tmpDir
-	cmd.Env = env
-	out, err := cmd.Output()
+	out, err := list()
 	if err != nil {
 		return "", fmt.Errorf("finding module path for import %s: %v", importPath, cleanCmdError(err))
 	}
