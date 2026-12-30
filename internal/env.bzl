@@ -120,11 +120,19 @@ def compute_env(
     go_mod_cache = ""
     go_root = None
     host_env = {}
-    if ctx.getenv("GO_REPOSITORY_USE_HOST_CACHE") == "1":
+    use_host_cache = ctx.getenv("GO_REPOSITORY_USE_HOST_CACHE") == "1"
+    use_host_modcache = ctx.getenv("GO_REPOSITORY_USE_HOST_MODCACHE") == "1"
+
+    # Retrying failed lookups must observe host-cache changes without making
+    # successful fetch repositories depend on those host-specific choices.
+    if use_host_cache or use_host_modcache:
+        for name in ["GOMODCACHE", "GOPATH", "GOENV", "HOME", "USERPROFILE", "APPDATA"]:
+            ctx.getenv(name)
+    if use_host_cache:
         go_root = path_str(ctx.path(go_sdk_label).dirname)
         go_tool = go_root + "/bin/go" + executable_extension(ctx)
         host_env = _run_go_env(ctx, go_tool, ["GOPATH", "GOCACHE", "GOMODCACHE"])
-    if ctx.getenv("GO_REPOSITORY_USE_HOST_CACHE") == "1":
+    if use_host_cache:
         go_mod_cache = host_env.get("GOMODCACHE")
         go_path = host_env.get("GOPATH")
         if not go_mod_cache and not go_path:
@@ -386,11 +394,13 @@ def resolve_go_env(ctx, env, cache_dir_file):  # type: (repository_ctx | module_
     # explicitly from 'go env', which honors 'go env -w'. GOROOT was resolved
     # above, so the SDK is already needed here.
     missing = [key for key in GO_DOWNLOAD_SETTINGS if key not in env]
-    if "GOMODCACHE" not in env and (ctx.getenv("GO_REPOSITORY_USE_HOST_MODCACHE") == "1" or ctx.getenv("GO_REPOSITORY_USE_HOST_CACHE") == "1"):
+    if "GOMODCACHE" not in env and (ctx.os.environ.get("GO_REPOSITORY_USE_HOST_MODCACHE") == "1" or ctx.os.environ.get("GO_REPOSITORY_USE_HOST_CACHE") == "1"):
         missing.append("GOMODCACHE")
     if missing and env.get("GOROOT"):
         go_tool = env["GOROOT"] + "/bin/go" + executable_extension(ctx)
         env.update(_run_go_env(ctx, go_tool, missing))
+    if not env.get("GOMODCACHE"):
+        env.pop("GOMODCACHE", None)
     cache_dir = path_str(ctx.path(cache_dir_file).dirname)
     env.setdefault("GOPATH", cache_dir)
     env.setdefault("GOCACHE", cache_dir + "/gocache")

@@ -550,23 +550,25 @@ func (r *RemoteCache) ModVersion(modPath, query string) (name, version, sum stri
 	return name, value.version, value.sum, nil
 }
 
-func defaultModVersionInfo(rc *RemoteCache, modPath, query string) (version, sum string, err error) {
-	rc.initTmp()
-	if rc.tmpErr != nil {
-		return "", "", rc.tmpErr
-	}
+func defaultModVersionInfo(_ *RemoteCache, modPath, query string) (version, sum string, err error) {
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("finding module version and sum for %s@%s: %v", modPath, query, cleanCmdError(err))
 		}
 	}()
 
-	rc.tmpDirMu.Lock()
-	defer rc.tmpDirMu.Unlock()
+	downloadDir, err := os.MkdirTemp("", "gazelle-mod-download-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(downloadDir)
+	if err := os.WriteFile(filepath.Join(downloadDir, "go.mod"), []byte("module gazelle_mod_download\ngo 1.15\n"), 0o666); err != nil {
+		return "", "", err
+	}
 
 	goTool := findGoTool()
 	cmd := exec.Command(goTool, "mod", "download", "-json", "--", modPath+"@"+query)
-	cmd.Dir = rc.tmpDir
+	cmd.Dir = downloadDir
 	cmd.Env = append(os.Environ(), "GO111MODULE=on")
 	out, err := cmd.Output()
 	if err != nil {
