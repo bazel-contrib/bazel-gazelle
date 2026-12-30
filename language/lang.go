@@ -185,10 +185,8 @@ type GenerateResult struct {
 	// existing rules. If the merged rules are empty, they will be deleted.
 	Empty []*rule.Rule
 
-	// Loads lists the complete catalog of additional loads managed for this
-	// package. Include previous paths and symbols after a helper moves or is
-	// removed so obsolete loads can be deleted. The last entry claiming a symbol
-	// selects its current load file.
+	// Loads is the complete package load catalog, including prior paths and symbols
+	// for cleanup. The last entry claiming a symbol selects its current load file.
 	Loads []rule.LoadInfo
 
 	// Imports contains information about the imported libraries for each
