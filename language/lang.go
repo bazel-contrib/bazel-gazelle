@@ -185,6 +185,10 @@ type GenerateResult struct {
 	// existing rules. If the merged rules are empty, they will be deleted.
 	Empty []*rule.Rule
 
+	// Loads is the complete package load catalog, including prior paths and symbols
+	// for cleanup. The last entry claiming a symbol selects its current load file.
+	Loads []rule.LoadInfo
+
 	// Imports contains information about the imported libraries for each
 	// rule in Gen. Gen and Imports must have the same length, since they
 	// correspond. These values are passed to Resolve after merge. The type
@@ -202,3 +206,6 @@ type GenerateResult struct {
 	// with multiple language extensions.
 	RelsToIndex []string
 }
+
+// GetLoads returns loads managed for this package.
+func (r GenerateResult) GetLoads() []rule.LoadInfo { return r.Loads }

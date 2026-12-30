@@ -183,9 +183,14 @@ func (g generatorAdapter) Generate(ctx context.Context, args language.GenerateAr
 		OtherEmpty:   args.OtherEmpty,
 		OtherGen:     args.OtherGen,
 	})
+	var loads []rule.LoadInfo
+	if provider, ok := any(result).(interface{ GetLoads() []rule.LoadInfo }); ok {
+		loads = provider.GetLoads()
+	}
 	return language.GenerateResult{
 		Gen:         result.Gen,
 		Empty:       result.Empty,
+		Loads:       loads,
 		Imports:     result.Imports,
 		RelsToIndex: result.RelsToIndex,
 	}, nil

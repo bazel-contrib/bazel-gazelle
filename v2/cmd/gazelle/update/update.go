@@ -325,6 +325,8 @@ type visitRecord struct {
 	// rules is a list of generated rules.
 	rules []*rule.Rule
 
+	loads []rule.LoadInfo
+
 	// empty is a list of empty rules that may be deleted.
 	empty []*rule.Rule
 
@@ -334,6 +336,7 @@ type visitRecord struct {
 	// mappedKinds are mapped kinds used during this visit.
 	mappedKinds    []config.MappedKind
 	mappedKindInfo map[string]rule.KindInfo
+	emptyKindLoads []config.MappedKind
 
 	// aliasedKinds maps wrapper macro names to the kind they wrap, with
 	// map_kind replacements already applied. See resolveAliasMap.
@@ -506,6 +509,7 @@ func Run(
 		}
 
 		// Generate rules.
+		var generatedLoads []rule.LoadInfo
 		var empty, gen []*rule.Rule
 		var relsToVisit []string
 		for lang := range filterLanguages(c, languages) {
@@ -547,6 +551,7 @@ func Run(
 			}
 			empty = append(empty, res.Empty...)
 			gen = append(gen, res.Gen...)
+			generatedLoads = append(generatedLoads, res.Loads...)
 			if c.IndexLibraries {
 				relsToVisit = append(relsToVisit, res.RelsToIndex...)
 			}
@@ -559,6 +564,7 @@ func Run(
 		var (
 			mappedKinds    []config.MappedKind
 			mappedKindInfo = make(map[string]rule.KindInfo)
+			emptyKindLoads []config.MappedKind
 		)
 		// We apply map_kind to all rules, including pre-existing ones.
 		var allRules []*rule.Rule
@@ -613,7 +619,7 @@ func Run(
 		for _, r := range empty {
 			if repl, ok := c.KindMap[r.Kind()]; ok {
 				mappedKindInfo[repl.KindName] = kinds[r.Kind()]
-				mappedKinds = append(mappedKinds, repl)
+				emptyKindLoads = append(emptyKindLoads, repl)
 				mrslv.MappedKind(rel, repl)
 				r.SetKind(repl.KindName)
 			}
@@ -650,10 +656,12 @@ func Run(
 			pkgRel:         rel,
 			c:              c,
 			rules:          gen,
+			loads:          generatedLoads,
 			empty:          empty,
 			file:           f,
 			mappedKinds:    mappedKinds,
 			mappedKindInfo: mappedKindInfo,
+			emptyKindLoads: emptyKindLoads,
 			aliasedKinds:   aliasedKinds,
 		})
 
@@ -741,11 +749,20 @@ func Run(
 
 	loadFixer := merger.NewLoadFixer(loads)
 	for _, v := range visits {
-		if len(v.mappedKinds) == 0 {
-			loadFixer.Fix(v.file)
-		} else {
-			merger.NewLoadFixer(applyKindMappings(v.mappedKinds, loads)).Fix(v.file)
+		fileLoadFixer := loadFixer
+		if len(v.loads) > 0 || len(v.mappedKinds) > 0 || len(v.emptyKindLoads) > 0 {
+			// Deletion candidates may add known symbols without overriding used loads.
+			fileLoads := append([]rule.LoadInfo(nil), loads...)
+			for _, mappedKind := range v.emptyKindLoads {
+				fileLoads = appendEmptyKindLoad(fileLoads, mappedKind)
+			}
+			fileLoads = append(fileLoads, v.loads...)
+			if len(v.mappedKinds) > 0 {
+				fileLoads = applyKindMappings(v.mappedKinds, fileLoads)
+			}
+			fileLoadFixer = merger.NewLoadFixer(fileLoads)
 		}
+		fileLoadFixer.Fix(v.file)
 		if err := uc.emit(v.c, v.file); err != nil {
 			if !errHandler.handle(nil, err) {
 				return errHandler.exitError()
@@ -1156,36 +1173,33 @@ func AddKindToLoadList(c *config.Config, loads []rule.LoadInfo, kind rule.KindIn
 	})
 }
 
+// Cleanup mappings preserve catalog file order when adding symbols to known files.
+func appendEmptyKindLoad(loads []rule.LoadInfo, mappedKind config.MappedKind) []rule.LoadInfo {
+	for i, load := range loads {
+		if load.Name == mappedKind.KindLoad {
+			loads[i].Symbols = append(slices.Clone(load.Symbols), mappedKind.KindName)
+			return loads
+		}
+	}
+	return append(loads, rule.LoadInfo{Name: mappedKind.KindLoad, Symbols: []string{mappedKind.KindName}})
+}
+
 // applyKindMappings returns a copy of LoadInfo that includes c.KindMap.
 func applyKindMappings(mappedKinds []config.MappedKind, loads []rule.LoadInfo) []rule.LoadInfo {
 	if len(mappedKinds) == 0 {
 		return loads
 	}
 
-	// Add new RuleInfos or replace existing ones with merged ones.
+	// Explicit mappings take precedence over global and package loads.
 	mappedLoads := make([]rule.LoadInfo, len(loads))
 	copy(mappedLoads, loads)
 	for _, mappedKind := range mappedKinds {
-		mappedLoads = appendOrMergeKindMapping(mappedLoads, mappedKind)
+		mappedLoads = append(mappedLoads, rule.LoadInfo{
+			Name:    mappedKind.KindLoad,
+			Symbols: []string{mappedKind.KindName},
+		})
 	}
 	return mappedLoads
-}
-
-// appendOrMergeKindMapping adds LoadInfo for the given replacement.
-func appendOrMergeKindMapping(mappedLoads []rule.LoadInfo, mappedKind config.MappedKind) []rule.LoadInfo {
-	// If mappedKind.KindLoad already exists in the list, create a merged copy.
-	for i, load := range mappedLoads {
-		if load.Name == mappedKind.KindLoad {
-			mappedLoads[i].Symbols = append(load.Symbols, mappedKind.KindName)
-			return mappedLoads
-		}
-	}
-
-	// Add a new LoadInfo.
-	return append(mappedLoads, rule.LoadInfo{
-		Name:    mappedKind.KindLoad,
-		Symbols: []string{mappedKind.KindName},
-	})
 }
 
 func isDirErr(err error) bool {
