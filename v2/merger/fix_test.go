@@ -177,6 +177,38 @@ foo_binary(name = "a")
 foo_library(name = "a_lib")
 `,
 		},
+		"missing load below docstring": {
+			input: `"""Docstring."""
+
+foo_binary(name = "a")
+`,
+			want: `"""Docstring."""
+
+load("@foo", "foo_binary")
+
+foo_binary(name = "a")
+`,
+		},
+		"missing load below docstring with header": {
+			input: `# header
+
+"""Docstring."""
+
+# gazelle:exclude a
+
+foo_binary(name = "a")
+`,
+			want: `# header
+
+"""Docstring."""
+
+load("@foo", "foo_binary")
+
+# gazelle:exclude a
+
+foo_binary(name = "a")
+`,
+		},
 		"missing wrapper and wrapped kind load symbol": {
 			input: `maybe(
     foo_binary,
