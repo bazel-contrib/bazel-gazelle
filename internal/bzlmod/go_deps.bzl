@@ -1671,7 +1671,7 @@ def _parse_go_version(v):
             break
     return [int(part) for part in v.split(".") if part != ""]
 
-def _bazel_dep_version_conflicts(bazel_dep_version, go_version, indirect):
+def _bazel_dep_version_conflicts(bazel_dep, go_version, indirect):
     """
     Reports whether a Bazel module's version conflicts with a requested Go module version
 
@@ -1681,10 +1681,11 @@ def _bazel_dep_version_conflicts(bazel_dep_version, go_version, indirect):
     override like local_path_override have an empty version, which can't be
     compared. A newer Bazel module satisfies an indirect requirement; only a
     direct requirement should match exactly, since the go.mod file is
-    supposed to be tidy.
+    supposed to be tidy. The version of a multi_module Bazel module doesn't
+    correspond to the versions of its Go modules, so it never conflicts.
 
     Args:
-        bazel_dep_version: the Bazel module's version, without a 'v' prefix.
+        bazel_dep: the bazel_go_modules entry of the requested Go module.
         go_version: the requested Go module version, with or without a 'v'
             prefix.
         indirect: whether the requirement is indirect.
@@ -1692,9 +1693,9 @@ def _bazel_dep_version_conflicts(bazel_dep_version, go_version, indirect):
     Returns:
         True if a conflict should be reported.
     """
-    if not bazel_dep_version:
+    if bazel_dep.multi_module or not bazel_dep.bazel_dep_version:
         return False
-    bazel_version = semver.make_strict(semver.to_comparable(bazel_dep_version, relaxed = True))
+    bazel_version = semver.make_strict(semver.to_comparable(bazel_dep.bazel_dep_version, relaxed = True))
     requested_version = semver.to_comparable(go_version)
     if bazel_version == requested_version:
         return False
@@ -1799,17 +1800,13 @@ for example with local_path_override.
 
     for path, require in root_required_mods.items():
         bazel_dep = bazel_go_modules.get(path)
-        if (not bazel_dep or
-            bazel_dep.go_mod_label.package != "" or
-            bazel_dep.multi_module):
+        if not bazel_dep or bazel_dep.go_mod_label.package != "":
             # Skip check if the module is not in the root directory, for example,
-            # Gazelle's v2/go.mod, or if the Bazel module exposes multiple Go
-            # modules through go.work or several go.mod files. In those cases,
-            # there's not a good correspondence between Bazel module version and
-            # Go module version.
+            # Gazelle's v2/go.mod. In that case, there's not a good correspondence
+            # between Bazel module version and Go module version.
             continue
         if (not bazel_dep.is_root and
-            _bazel_dep_version_conflicts(bazel_dep.bazel_dep_version, require.version, require.indirect)):
+            _bazel_dep_version_conflicts(bazel_dep, require.version, require.indirect)):
             report_error("""\
 Version conflict found for Go module {importpath}:
     provided by Bazel module:       {bazel_dep_version}
@@ -1839,8 +1836,7 @@ To replace the content of a Bazel module, use local_path_override.
                     local_path = tag.local_path,
                 ))
                 continue
-            if (not bazel_go_modules[tag.path].multi_module and
-                _bazel_dep_version_conflicts(bazel_go_modules[tag.path].bazel_dep_version, tag.version, tag.indirect)):
+            if _bazel_dep_version_conflicts(bazel_go_modules[tag.path], tag.version, tag.indirect):
                 report_error("""\
 Version conflict found for Go module {importpath}:
     provided by Bazel module:    {bazel_dep_version}
