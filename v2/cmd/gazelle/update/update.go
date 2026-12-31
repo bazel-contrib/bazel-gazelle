@@ -431,7 +431,7 @@ func Run(
 		return err
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for _, lang := range languages {
 		if err := lang.OnStart(ctx); err != nil {
@@ -680,6 +680,12 @@ func Run(
 	}
 
 	if walkErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// The walk was interrupted. Unlike other errors, this must not be
+			// downgraded to a logged warning: stop before resolving or writing
+			// any files.
+			return ctxErr
+		}
 		if !errHandler.handle(nil, walkErr) {
 			return errHandler.exitError()
 		}
@@ -737,6 +743,11 @@ func Run(
 	// Emit merged files.
 	if errHandler.failed {
 		return errHandler.exitError()
+	}
+	// A resolver may return early on a canceled context without setting
+	// dependency attributes, so writing now would drop dependencies.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	loadFixer := merger.NewLoadFixer(loads)
