@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -125,6 +126,9 @@ func TestCopyTreeSymlinks(t *testing.T) {
 	absoluteLink := filepath.Join(srcDir, "absolute_link")
 	err = os.Symlink(targetFile, absoluteLink)
 	if err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks not supported: %v", err)
+		}
 		t.Fatal(err)
 	}
 
