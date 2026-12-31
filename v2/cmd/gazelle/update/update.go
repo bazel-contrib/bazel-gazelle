@@ -681,8 +681,9 @@ func Run(
 
 	if walkErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			// Interrupted: stop without updating any files.
-			log.Print(walkErr)
+			// The walk was interrupted. Unlike other errors, this must not be
+			// downgraded to a logged warning: stop before resolving or writing
+			// any files.
 			return ctxErr
 		}
 		if !errHandler.handle(nil, walkErr) {

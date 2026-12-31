@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -41,20 +42,46 @@ func TestConfiguredMappedKindResolvesWithoutSourceRule(t *testing.T) {
 	}
 }
 
-// TestRunHonorsCanceledContext verifies that Run stops when the caller's
-// context is already canceled instead of walking and updating the repo.
+// TestRunHonorsCanceledContext verifies that canceling the caller's context
+// while the repository is being walked stops Run with the context error and
+// leaves the repository untouched.
 func TestRunHonorsCanceledContext(t *testing.T) {
 	indexed := false
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	langs := []language.Language{compat.LanguageV2(mapKindTestLanguage{indexed: &indexed})}
-	if err := Run(ctx, langs, dir, nil); err == nil {
-		t.Fatal("Run returned nil error with a canceled context")
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o777); err != nil {
+		t.Fatal(err)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	langs := []language.Language{compat.LanguageV2(cancelingTestLanguage{
+		mapKindTestLanguage: mapKindTestLanguage{indexed: &indexed},
+		cancel:              cancel,
+	})}
+	err := Run(ctx, langs, dir, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run returned %v; want context.Canceled", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "BUILD.bazel")); !os.IsNotExist(err) {
+		t.Errorf("BUILD.bazel was written after cancellation (stat error: %v)", err)
+	}
+	if indexed {
+		t.Error("rules were indexed after cancellation")
+	}
+}
+
+// cancelingTestLanguage cancels a context when it is asked to generate rules,
+// simulating an interrupt in the middle of the walk.
+type cancelingTestLanguage struct {
+	mapKindTestLanguage
+	cancel context.CancelFunc
+}
+
+func (l cancelingTestLanguage) GenerateRules(args languagev1.GenerateArgs) languagev1.GenerateResult {
+	l.cancel()
+	return l.mapKindTestLanguage.GenerateRules(args)
 }
 
 // mapKindTestLanguage generates only mapped_library. The base_library mapping
