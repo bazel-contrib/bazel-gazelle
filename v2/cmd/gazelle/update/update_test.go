@@ -72,6 +72,58 @@ func TestRunHonorsCanceledContext(t *testing.T) {
 	}
 }
 
+// TestRunStopsBeforeWritingWhenCanceledDuringResolve verifies that a
+// cancellation during dependency resolution, which the walk does not see,
+// still stops Run before any BUILD file is written.
+func TestRunStopsBeforeWritingWhenCanceledDuringResolve(t *testing.T) {
+	indexed := false
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	resolved := false
+	langs := []language.Language{compat.LanguageV2(resolveCancelingTestLanguage{
+		mapKindTestLanguage: mapKindTestLanguage{indexed: &indexed},
+		cancel:              cancel,
+		resolved:            &resolved,
+	})}
+	err := Run(ctx, langs, dir, nil)
+	if !resolved {
+		t.Fatal("Resolve was not called; the test does not exercise cancellation during resolution")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run returned %v; want context.Canceled", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "BUILD.bazel")); !os.IsNotExist(err) {
+		t.Errorf("BUILD.bazel was written after cancellation (stat error: %v)", err)
+	}
+}
+
+// resolveCancelingTestLanguage generates one base_library rule and cancels a
+// context while resolving it, simulating an interrupt after the walk ended.
+type resolveCancelingTestLanguage struct {
+	mapKindTestLanguage
+	cancel   context.CancelFunc
+	resolved *bool
+}
+
+func (resolveCancelingTestLanguage) GenerateRules(args languagev1.GenerateArgs) languagev1.GenerateResult {
+	if args.Rel != "" {
+		return languagev1.GenerateResult{}
+	}
+	return languagev1.GenerateResult{
+		Gen:     []*rule.Rule{rule.NewRule("base_library", "generated")},
+		Imports: []any{nil},
+	}
+}
+
+func (l resolveCancelingTestLanguage) Resolve(*config.Config, *resolve.RuleIndex, *repo.RemoteCache, *rule.Rule, any, label.Label) {
+	*l.resolved = true
+	l.cancel()
+}
+
 // cancelingTestLanguage cancels a context when it is asked to generate rules,
 // simulating an interrupt in the middle of the walk.
 type cancelingTestLanguage struct {

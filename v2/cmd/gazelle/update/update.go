@@ -744,6 +744,11 @@ func Run(
 	if errHandler.failed {
 		return errHandler.exitError()
 	}
+	// A resolver may return early on a canceled context without setting
+	// dependency attributes, so writing now would drop dependencies.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	loadFixer := merger.NewLoadFixer(loads)
 	for _, v := range visits {
