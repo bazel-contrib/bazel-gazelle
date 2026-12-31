@@ -6,7 +6,7 @@ require (
 	github.com/bazel-contrib/bazel-gazelle/v2 v2.0.0-beta.3
 	github.com/bazel-contrib/buildtools/v10 v10.3.0
 	github.com/bazelbuild/buildtools v1.0.0-rc.1
-	github.com/bazelbuild/rules_go v0.59.0
+	github.com/bazelbuild/rules_go v0.64.0
 	github.com/fsnotify/fsnotify v1.7.0
 	github.com/golang/protobuf v1.5.4
 	github.com/google/go-cmp v0.7.0

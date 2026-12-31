@@ -46,23 +46,15 @@ def parse_go_sum(content, go_sum_label = None):
         A list of ((importpath, version), go_sum_info) tuples, in file order.
     """
     entries = []
-    saw_git_conflict = False
     for line in content.splitlines():
         if not line:
             continue
         if line.startswith("<<<<<<<") or line.startswith("=======") or line.startswith(">>>>>>>"):
-            saw_git_conflict = True
             continue
         fields = [f for f in line.replace("\t", " ").split(" ") if f]
         if len(fields) != 3 or fields[1].endswith("/go.mod"):
             continue
         entries.append(((fields[0], fields[1]), go_sum_info(sum = fields[2], go_sum_label = go_sum_label)))
-    if saw_git_conflict:
-        print("""\
-Warning: go.sum file contained git conflict markers. Consider adding \
-'go.sum merge=union' to your .gitattributes file to resolve them \
-automatically.""")
-
     return entries
 
 def add_sums(module_ctx, sums, entries):
