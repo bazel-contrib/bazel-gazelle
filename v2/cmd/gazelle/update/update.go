@@ -431,7 +431,7 @@ func Run(
 		return err
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for _, lang := range languages {
 		if err := lang.OnStart(ctx); err != nil {
@@ -680,6 +680,11 @@ func Run(
 	}
 
 	if walkErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// Interrupted: stop without updating any files.
+			log.Print(walkErr)
+			return ctxErr
+		}
 		if !errHandler.handle(nil, walkErr) {
 			return errHandler.exitError()
 		}

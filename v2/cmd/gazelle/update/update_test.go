@@ -41,6 +41,22 @@ func TestConfiguredMappedKindResolvesWithoutSourceRule(t *testing.T) {
 	}
 }
 
+// TestRunHonorsCanceledContext verifies that Run stops when the caller's
+// context is already canceled instead of walking and updating the repo.
+func TestRunHonorsCanceledContext(t *testing.T) {
+	indexed := false
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "WORKSPACE"), nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	langs := []language.Language{compat.LanguageV2(mapKindTestLanguage{indexed: &indexed})}
+	if err := Run(ctx, langs, dir, nil); err == nil {
+		t.Fatal("Run returned nil error with a canceled context")
+	}
+}
+
 // mapKindTestLanguage generates only mapped_library. The base_library mapping
 // must therefore be taken from configuration rather than from a generated
 // base_library rule.
