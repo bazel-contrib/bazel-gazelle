@@ -310,6 +310,7 @@ def _go_repository_impl(ctx):
         ctx.file(
             "_gazelle_generated/BUILD.bazel",
             _generate_package_info(
+                repo_name = ctx.name,
                 importpath = ctx.attr.importpath,
                 version = ctx.attr.version,
                 sum = ctx.attr.sum,
@@ -429,7 +430,7 @@ def _is_full_commit_hash(s):
             return False
     return True
 
-def _generate_package_info(*, importpath, version, sum):
+def _generate_package_info(*, repo_name, importpath, version, sum):
     package_name = importpath
 
     # TODO: Consider adding support for custom remotes.
@@ -458,9 +459,18 @@ def _generate_package_info(*, importpath, version, sum):
             namespace_and_name = importpath,
         )
 
+    package_info_bzl = "@rules_license//rules:package_info.bzl"
+    package_metadata_bzl = "@package_metadata//rules:package_metadata.bzl"
+
+    # Under Bzlmod, the name always has a "+" or "~". Without one, the repository is declared in
+    # WORKSPACE. Bazel doesn't refetch it when a canonical name changes, so keep apparent names.
+    if "+" in repo_name or "~" in repo_name:
+        package_info_bzl = Label(package_info_bzl)
+        package_metadata_bzl = Label(package_metadata_bzl)
+
     return """
-load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
-load("@rules_license//rules:package_info.bzl", "package_info")
+load("{package_metadata_bzl}", "package_metadata")
+load("{package_info_bzl}", "package_info")
 
 package_metadata(
     name = "package_metadata",
@@ -479,6 +489,8 @@ package_info(
     visibility = ["//:__subpackages__"],
 )
 """.format(
+        package_info_bzl = package_info_bzl,
+        package_metadata_bzl = package_metadata_bzl,
         package_name = repr(package_name),
         package_url = repr(package_url),
         package_version = repr(package_version),

@@ -3,7 +3,7 @@ module(
     version = "1.0.0",
 )
 
-bazel_dep(name = "rules_go", version = "0.41.0")
+bazel_dep(name = "rules_go", version = "0.41.0", repo_name = "io_bazel_rules_go")
 bazel_dep(name = "gazelle", version = "0.31.0")
 
 # An isolated extension usage does not share any tags with any other usage and results in a
@@ -56,3 +56,13 @@ go_deps.module(
     version = "v1.0.0",
 )
 use_repo(go_deps, "com_github_stretchr_testify")
+
+# This module has no bazel_dep on package_metadata and rules_license, whose rules go_repository uses.
+go_repository = use_repo_rule("@gazelle//:deps.bzl", "go_repository")
+
+go_repository(
+    name = "com_github_pkg_errors",
+    importpath = "github.com/pkg/errors",
+    sum = "h1:iURUrRGxPUNPdy5/HRSm+Yj6okJ6UtLINN0Q9M4+h3I=",
+    version = "v0.8.1",
+)

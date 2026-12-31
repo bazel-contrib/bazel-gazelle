@@ -405,6 +405,37 @@ func TestUnrelatedRepositoryDoesNotRefetch(t *testing.T) {
 	}
 }
 
+func TestPackageMetadataFollowsModuleFile(t *testing.T) {
+	moduleFile, err := os.ReadFile("MODULE.bazel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.WriteFile("MODULE.bazel", moduleFile, 0o666); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, tc := range []struct {
+		name, moduleFile, wantRepo string
+	}{
+		{"workspace", "", "@@package_metadata//"},
+		{"module", `bazel_dep(name = "package_metadata", version = "0.0.5")`, "@@package_metadata+//"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile("MODULE.bazel", []byte(tc.moduleFile), 0o666); err != nil {
+				t.Fatal(err)
+			}
+			out, err := bazel_testing.BazelOutput("query", "--enable_workspace", "--enable_bzlmod", "--consistent_labels", "buildfiles(@errors_go_mod//_gazelle_generated:all)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(out), tc.wantRepo) {
+				t.Errorf("package_metadata was not loaded from %s:\n%s", tc.wantRepo, out)
+			}
+		})
+	}
+}
+
 func TestGoModCacheModes(t *testing.T) {
 	const (
 		repo       = "errors_go_mod"
