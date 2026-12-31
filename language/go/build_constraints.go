@@ -46,6 +46,8 @@ func readTags(path string) (*buildTags, error) {
 // readTagsFromContent extracts build tags from content already read from a
 // file.
 func readTagsFromContent(content []byte) (*buildTags, error) {
+	// Like the go command, ignore a single leading UTF-8 BOM.
+	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
 	content, goBuild, _, err := parseFileHeader(content)
 	if err != nil {
 		return nil, err
