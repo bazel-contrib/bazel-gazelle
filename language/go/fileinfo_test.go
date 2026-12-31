@@ -389,6 +389,22 @@ package main`,
 			},
 		},
 		{
+			"leading BOM with go:build",
+			"\uFEFF//go:build foo\n\npackage main\n",
+			&buildTags{
+				expr:    mustParseBuildTag(t, "foo"),
+				rawTags: []string{"foo"},
+			},
+		},
+		{
+			"leading BOM with +build",
+			"\uFEFF// +build foo\n\npackage main\n",
+			&buildTags{
+				expr:    mustParseBuildTag(t, "foo"),
+				rawTags: []string{"foo"},
+			},
+		},
+		{
 			"CRLF",
 			"// +build foo\r\n\r\npackage main\r\n",
 			&buildTags{
