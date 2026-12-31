@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,6 +87,10 @@ func CreateFiles(t *testing.T, files []FileSpec) (dir string, cleanup func()) {
 		}
 		if f.Symlink != "" {
 			if err := os.Symlink(f.Symlink, path); err != nil {
+				os.RemoveAll(dir)
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlinks not supported: %v", err)
+				}
 				t.Fatal(err)
 			}
 			continue
