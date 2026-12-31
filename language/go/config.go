@@ -555,7 +555,7 @@ func (*goLang) Configure(_ context.Context, args config.ConfigureArgs) error {
 		moduleToApparentName, err := module.ExtractModuleToApparentNameMapping(c.RepoRoot)
 		if err != nil {
 			log.Print(err)
-		} else if name := moduleToApparentName("rules_go"); name != "" {
+		} else if name := moduleToApparentName("rules_go"); name != "" && !(gc.goRepositoryMode && c.Bzlmod) {
 			gc.rulesGoRepoName = name
 		}
 

@@ -122,7 +122,9 @@ type Config struct {
 
 	// ModuleToApparentName is a function that maps the name of a Bazel module
 	// to the apparent name (repo_name) specified in the MODULE.bazel file. It
-	// returns the empty string if the module is not found.
+	// returns the empty string if the module is not found. With
+	// -go_repository_mode and -bzlmod, it returns "com_google_protobuf" for a declared
+	// protobuf, the apparent name for rules_proto, and otherwise "".
 	ModuleToApparentName func(string) string
 }
 
@@ -257,9 +259,24 @@ func (cc *CommonConfigurer) CheckFlags(fs *flag.FlagSet, c *Config) error {
 		c.Langs = strings.Split(cc.langCsv, ",")
 	}
 	c.Bzlmod = cc.bzlmod
-	c.ModuleToApparentName, err = module.ExtractModuleToApparentNameMapping(c.RepoRoot)
+	moduleToApparentName, err := module.ExtractModuleToApparentNameMapping(c.RepoRoot)
 	if err != nil {
 		return fmt.Errorf("failed to parse MODULE.bazel: %v", err)
+	}
+	c.ModuleToApparentName = moduleToApparentName
+	if f := fs.Lookup("go_repository_mode"); c.Bzlmod && f != nil && f.Value.String() == "true" {
+		// The MODULE.bazel names of a module fetched by go_deps aren't visible there.
+		// The one of rules_proto is only used to find old loads.
+		c.ModuleToApparentName = func(moduleName string) string {
+			name := moduleToApparentName(moduleName)
+			switch {
+			case moduleName == "rules_proto":
+				return name
+			case moduleName == "protobuf" && name != "":
+				return "com_google_protobuf"
+			}
+			return ""
+		}
 	}
 	return nil
 }
