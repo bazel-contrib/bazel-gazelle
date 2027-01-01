@@ -53,6 +53,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//config",
+        "//internal/module",
         "//label",
         "//v2/compat",
         "//v2/config",

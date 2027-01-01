@@ -26,6 +26,7 @@ import (
 	"github.com/bazel-contrib/bazel-gazelle/v2/config"
 	"github.com/bazel-contrib/bazel-gazelle/v2/pathtools"
 	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	"github.com/bazelbuild/bazel-gazelle/internal/module"
 )
 
 // ProtoConfig contains configuration values related to protos.
@@ -63,6 +64,10 @@ type ProtoConfig struct {
 	// protoSearch is a list of rules for transforming import strings into
 	// repo-root-relative directory paths where the proto might be found.
 	protoSearch []protoSearch
+
+	// rulesGoRepoName is the name of rules_go in MODULE.bazel, which checked-in
+	// build files use. ModuleToApparentName lacks it for go_deps repositories.
+	rulesGoRepoName string
 }
 
 // GetProtoConfig returns the proto language configuration. If the proto
@@ -208,6 +213,11 @@ func (*protoLang) RegisterFlags(fs *flag.FlagSet, cmd string, c *config.Config) 
 }
 
 func (*protoLang) CheckFlags(fs *flag.FlagSet, c *config.Config) error {
+	moduleToApparentName, err := module.ExtractModuleToApparentNameMapping(c.RepoRoot)
+	if err != nil {
+		return fmt.Errorf("failed to parse MODULE.bazel: %v", err)
+	}
+	GetProtoConfig(c).rulesGoRepoName = moduleToApparentName("rules_go")
 	return nil
 }
 
@@ -289,7 +299,10 @@ func inferProtoMode(c *config.Config, rel string, f *rule.File) {
 	}
 	mode := DefaultMode
 	// Resolve the rules_go module name to check if go_proto_library is loaded from foreign rules
-	rulesGo := c.ModuleToApparentName("rules_go")
+	rulesGo := pc.rulesGoRepoName
+	if rulesGo == "" {
+		rulesGo = c.ModuleToApparentName("rules_go")
+	}
 	if rulesGo == "" {
 		rulesGo = "io_bazel_rules_go"
 	}

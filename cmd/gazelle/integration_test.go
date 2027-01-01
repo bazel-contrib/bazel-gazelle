@@ -1880,6 +1880,296 @@ go_library(
 	})
 }
 
+// TestGoRepositoryModeModuleFileNames checks that Gazelle does not write the
+// names in the MODULE.bazel file of a fetched Go module, which Bazel ignores.
+func TestGoRepositoryModeModuleFileNames(t *testing.T) {
+	// The user can make @my_rules_go visible with inject_repo, so rules that are
+	// loaded from it must be kept.
+	const checkedIn = `
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
+load("@my_rules_go//go:def.bzl", "go_library")
+load("@my_rules_go//proto:def.bzl", "go_proto_library")
+
+proto_library(
+    name = "foo_proto",
+    srcs = ["foo.proto"],
+    visibility = ["//visibility:public"],
+)
+
+go_proto_library(
+    name = "foo_go_proto",
+    importpath = "example.com/foo/checked_in",
+    proto = ":foo_proto",
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "checked_in",
+    embed = [":foo_go_proto"],
+    importpath = "example.com/foo/checked_in",
+    visibility = ["//visibility:public"],
+)
+`
+	dir, cleanup := testtools.CreateFiles(t, []testtools.FileSpec{
+		{
+			Path: "config/WORKSPACE",
+			Content: `
+go_repository(
+    name = "@dep_module+",
+    importpath = "example.com/dep",
+    module_name = "dep_module",
+)
+`,
+		}, {
+			Path: "foo/MODULE.bazel",
+			Content: `
+module(name = "foo")
+
+bazel_dep(name = "dep_module", version = "1.0.0", repo_name = "my_dep")
+bazel_dep(name = "protobuf", version = "29.0", repo_name = "my_protobuf")
+bazel_dep(name = "rules_go", version = "0.50.1", repo_name = "my_rules_go")
+bazel_dep(name = "rules_proto", version = "7.0.2", repo_name = "my_rules_proto")
+`,
+		}, {
+			Path: "foo/foo.go",
+			Content: `
+package foo
+
+import _ "example.com/dep/bar"
+`,
+		}, {
+			Path: "foo/foo_windows.go",
+			Content: `
+package foo
+
+import _ "example.com/dep/windows"
+`,
+		}, {
+			Path: "foo/pb/foo.proto",
+			Content: `
+syntax = "proto3";
+
+package foo;
+
+option go_package = "example.com/foo/pb";
+
+import "google/protobuf/any.proto";
+`,
+		}, {
+			Path: "foo/checked_in/foo.proto",
+			Content: `
+syntax = "proto3";
+
+package foo;
+
+option go_package = "example.com/foo/checked_in";
+`,
+		}, {
+			Path:    "foo/checked_in/foo.pb.go",
+			Content: "package checked_in",
+		}, {
+			Path:    "foo/checked_in/BUILD.bazel",
+			Content: checkedIn,
+		}, {
+			Path: "foo/old/BUILD.bazel",
+			Content: `
+load("@my_rules_proto//proto:defs.bzl", "proto_descriptor_set")
+
+proto_descriptor_set(
+    name = "set",
+    deps = ["//pb:pb_proto"],
+)
+`,
+		},
+	})
+	defer cleanup()
+
+	repoRoot := filepath.Join(dir, "foo")
+	args := []string{
+		"update", "-repo_root", repoRoot, "-go_prefix", "example.com/foo",
+		"-repo_config", filepath.Join(dir, "config", "WORKSPACE"),
+		"-go_repository_mode", "-go_repository_module_mode", "-bzlmod",
+	}
+	if err := runGazelle(repoRoot, args); err != nil {
+		t.Fatal(err)
+	}
+
+	testtools.CheckFiles(t, repoRoot, []testtools.FileSpec{
+		{
+			Path: "BUILD.bazel",
+			Content: `
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "foo",
+    srcs = [
+        "foo.go",
+        "foo_windows.go",
+    ],
+    importpath = "example.com/foo",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@@dep_module+//bar",
+    ] + select({
+        "@io_bazel_rules_go//go/platform:windows": [
+            "@@dep_module+//windows",
+        ],
+        "//conditions:default": [],
+    }),
+)
+`,
+		}, {
+			Path: "pb/BUILD.bazel",
+			Content: `
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
+load("@io_bazel_rules_go//go:def.bzl", "go_library")
+load("@io_bazel_rules_go//proto:def.bzl", "go_proto_library")
+
+proto_library(
+    name = "pb_proto",
+    srcs = ["foo.proto"],
+    visibility = ["//visibility:public"],
+    deps = ["@com_google_protobuf//:any_proto"],
+)
+
+go_proto_library(
+    name = "pb_go_proto",
+    importpath = "example.com/foo/pb",
+    proto = ":pb_proto",
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "pb",
+    embed = [":pb_go_proto"],
+    importpath = "example.com/foo/pb",
+    visibility = ["//visibility:public"],
+)
+`,
+		}, {
+			Path:    "checked_in/BUILD.bazel",
+			Content: checkedIn,
+		}, {
+			Path: "old/BUILD.bazel",
+			Content: `
+load("@com_google_protobuf//bazel:proto_descriptor_set.bzl", "proto_descriptor_set")
+
+proto_descriptor_set(
+    name = "set",
+    deps = ["//pb:pb_proto"],
+)
+`,
+		},
+	})
+}
+
+// TestGoRepositoryModeCallerModuleNames checks that Gazelle uses the names in
+// MODULE.bazel without -bzlmod, as the module that calls go_repository can use
+// the same names.
+func TestGoRepositoryModeCallerModuleNames(t *testing.T) {
+	dir, cleanup := testtools.CreateFiles(t, []testtools.FileSpec{
+		{
+			Path: "MODULE.bazel",
+			Content: `
+bazel_dep(name = "protobuf", version = "29.0")
+bazel_dep(name = "rules_go", version = "0.59.0")
+`,
+		}, {
+			Path: "BUILD.bazel",
+			Content: `
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "foo",
+    srcs = ["foo_js_wasm.go"],
+    importpath = "example.com/foo",
+    visibility = ["//visibility:public"],
+)
+`,
+		}, {
+			Path: "foo_js_wasm.go",
+			Content: `
+package foo
+
+import _ "example.com/foo/bar"
+`,
+		}, {
+			Path:    "bar/bar.go",
+			Content: "package bar",
+		}, {
+			Path: "pb/foo.proto",
+			Content: `
+syntax = "proto3";
+
+package foo;
+
+option go_package = "example.com/foo/pb";
+
+import "google/protobuf/any.proto";
+`,
+		},
+	})
+	defer cleanup()
+
+	args := []string{
+		"update", "-repo_root", dir, "-go_prefix", "example.com/foo",
+		"-go_repository_mode", "-go_repository_module_mode",
+	}
+	if err := runGazelle(dir, args); err != nil {
+		t.Fatal(err)
+	}
+
+	testtools.CheckFiles(t, dir, []testtools.FileSpec{
+		{
+			Path: "BUILD.bazel",
+			Content: `
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "foo",
+    srcs = ["foo_js_wasm.go"],
+    importpath = "example.com/foo",
+    visibility = ["//visibility:public"],
+    deps = select({
+        "@rules_go//go/platform:js_wasm": [
+            "//bar",
+        ],
+        "//conditions:default": [],
+    }),
+)
+`,
+		}, {
+			Path: "pb/BUILD.bazel",
+			Content: `
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//proto:def.bzl", "go_proto_library")
+
+proto_library(
+    name = "pb_proto",
+    srcs = ["foo.proto"],
+    visibility = ["//visibility:public"],
+    deps = ["@protobuf//:any_proto"],
+)
+
+go_proto_library(
+    name = "pb_go_proto",
+    importpath = "example.com/foo/pb",
+    proto = ":pb_proto",
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "pb",
+    embed = [":pb_go_proto"],
+    importpath = "example.com/foo/pb",
+    visibility = ["//visibility:public"],
+)
+`,
+		},
+	})
+}
+
 // TestEmptyTestdataNoData checks that an empty testdata subdirectory does not
 // result in a data attribute being added to go_test rules.
 func TestEmptyTestdataNoData(t *testing.T) {
