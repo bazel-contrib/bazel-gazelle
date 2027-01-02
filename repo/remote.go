@@ -69,6 +69,12 @@ type RemoteCache struct {
 	tmpOnce sync.Once
 	tmpDir  string
 	tmpErr  error
+
+	// skippedGets lists the imports that defaultModInfo resolved with "go list"
+	// alone, in order. anySkipped stays true after they have been replayed.
+	skippedMu   sync.Mutex
+	skippedGets []string
+	anySkipped  bool
 }
 
 // remoteCacheMap is a thread-safe, idempotent cache. It is used to store
@@ -492,31 +498,68 @@ func defaultModInfo(rc *RemoteCache, importPath string) (modPath string, err err
 	goTool := findGoTool()
 	env := append(os.Environ(), "GO111MODULE=on")
 
-	list := func() ([]byte, error) {
+	get := func(pkgs ...string) error {
+		cmd := exec.Command(goTool, append([]string{"get", "-d", "--"}, pkgs...)...)
+		cmd.Dir = rc.tmpDir
+		cmd.Env = env
+		_, err := cmd.Output()
+		return err
+	}
+	list := func() (string, error) {
 		cmd := exec.Command(goTool, "list", "-find", "-f", "{{.Module.Path}}", "--", importPath)
 		cmd.Dir = rc.tmpDir
 		cmd.Env = env
-		return cmd.Output()
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	getAndList := func() (string, error) {
+		if err := get(importPath); err != nil {
+			return "", err
+		}
+		out, err := list()
+		if err != nil {
+			return "", fmt.Errorf("finding module path for import %s: %v", importPath, cleanCmdError(err))
+		}
+		return out, nil
 	}
 
 	// An earlier "go get" may already have required the module providing this
 	// package. "go list" can then answer by itself, which is much faster.
-	if out, err := list(); err == nil {
-		return strings.TrimSpace(string(out)), nil
+	// "go list" treats a path containing "..." as a pattern, so skip it then.
+	if !strings.Contains(importPath, "...") {
+		if out, err := list(); err == nil && out != "" {
+			rc.skippedMu.Lock()
+			rc.skippedGets = append(rc.skippedGets, importPath)
+			rc.anySkipped = true
+			rc.skippedMu.Unlock()
+			return out, nil
+		}
 	}
 
-	cmd := exec.Command(goTool, "get", "-d", "--", importPath)
-	cmd.Dir = rc.tmpDir
-	cmd.Env = env
-	if _, err := cmd.Output(); err != nil {
+	modPath, err = getAndList()
+	if err == nil {
+		return modPath, nil
+	}
+
+	// A skipped "go get" may have upgraded a module that this package depends
+	// on. Run the skipped ones, then try again.
+	rc.skippedMu.Lock()
+	defer rc.skippedMu.Unlock()
+	if !rc.anySkipped {
 		return "", err
 	}
-
-	out, err := list()
-	if err != nil {
-		return "", fmt.Errorf("finding module path for import %s: %v", importPath, cleanCmdError(err))
+	for len(rc.skippedGets) > 0 {
+		// One command for many packages is much faster. The batches keep the
+		// command line short enough for Windows.
+		batch := rc.skippedGets[:min(len(rc.skippedGets), 100)]
+		rc.skippedGets = rc.skippedGets[len(batch):]
+		if get(batch...) != nil {
+			for _, pkg := range batch {
+				_ = get(pkg) // A failure leaves go.mod unchanged.
+			}
+		}
 	}
-	return strings.TrimSpace(string(out)), nil
+	return getAndList()
 }
 
 // ModVersion looks up information about a module at a given version.

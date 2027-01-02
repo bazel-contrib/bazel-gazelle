@@ -417,47 +417,111 @@ func TestModVersion(t *testing.T) {
 	}
 }
 
-func TestModInfoListsBeforeGet(t *testing.T) {
+// fakeGoTool makes GOROOT point to a go command implemented by the given shell
+// script. It returns a function reporting the commands that have run.
+func fakeGoTool(t *testing.T, script string) (calls func() string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake go tool is a shell script")
 	}
-	// The fake go tool knows the module only after "go get".
 	goroot := t.TempDir()
-	calls := filepath.Join(goroot, "calls")
-	script := `#!/bin/sh
-echo "$1" >>"$GOROOT/calls"
+	if err := os.Mkdir(filepath.Join(goroot, "bin"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	// The last argument of "go get" and "go list" is the package.
+	script = `#!/bin/sh
+for pkg; do :; done
+echo "$1 $pkg" >>"$GOROOT/calls"
+` + script
+	if err := os.WriteFile(filepath.Join(goroot, "bin", "go"), []byte(script), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOROOT", goroot)
+	return func() string {
+		got, err := os.ReadFile(filepath.Join(goroot, "calls"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+}
+
+func checkModInfo(t *testing.T, rc *RemoteCache, importPath, want string) {
+	t.Helper()
+	got, err := rc.ModInfo(importPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("ModInfo(%q) = %q; want %q", importPath, got, want)
+	}
+}
+
+func TestModInfoListsBeforeGet(t *testing.T) {
+	// The fake go tool knows the module only after "go get".
+	calls := fakeGoTool(t, `
 if [ "$1" = get ]; then
   : >"$GOROOT/required"
   exit 0
 fi
 [ -e "$GOROOT/required" ] || exit 1
 echo example.com/mod
-`
-	if err := os.Mkdir(filepath.Join(goroot, "bin"), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(goroot, "bin", "go"), []byte(script), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GOROOT", goroot)
+`)
 
 	rc, cleanup := NewRemoteCache(nil)
 	defer cleanup()
-	for _, imp := range []string{"example.com/mod/a", "example.com/mod/b"} {
-		got, err := rc.ModInfo(imp)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != "example.com/mod" {
-			t.Errorf("ModInfo(%q) = %q; want %q", imp, got, "example.com/mod")
-		}
-	}
+	checkModInfo(t, rc, "example.com/mod/a", "example.com/mod")
+	checkModInfo(t, rc, "example.com/mod/b", "example.com/mod")
 
-	got, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
+	want := "list example.com/mod/a\nget example.com/mod/a\nlist example.com/mod/a\nlist example.com/mod/b\n"
+	if got := calls(); got != want {
+		t.Errorf("go commands run: got %q; want %q", got, want)
 	}
-	if want := "list\nget\nlist\nlist\n"; string(got) != want {
+}
+
+func TestModInfoReplaysSkippedGets(t *testing.T) {
+	// "go list" already knows b, but only "go get b" upgrades the module that
+	// c depends on.
+	calls := fakeGoTool(t, `
+case "$1 $pkg" in
+"get example.com/b") : >"$GOROOT/upgraded" ;;
+"get example.com/c") [ -e "$GOROOT/upgraded" ] || exit 1 ;;
+"list example.com/b") echo example.com/b ;;
+"list example.com/c") [ -e "$GOROOT/upgraded" ] || exit 1; echo example.com/c ;;
+esac
+`)
+
+	rc, cleanup := NewRemoteCache(nil)
+	defer cleanup()
+	checkModInfo(t, rc, "example.com/b", "example.com/b")
+	checkModInfo(t, rc, "example.com/c", "example.com/c")
+
+	want := "list example.com/b\n" +
+		"list example.com/c\nget example.com/c\n" +
+		"get example.com/b\nget example.com/c\nlist example.com/c\n"
+	if got := calls(); got != want {
+		t.Errorf("go commands run: got %q; want %q", got, want)
+	}
+}
+
+func TestModInfoGetsWhenListIsEmpty(t *testing.T) {
+	// "go list" exits successfully without output, as it does when it matches
+	// no packages.
+	calls := fakeGoTool(t, `
+if [ "$1" = get ]; then
+  : >"$GOROOT/required"
+  exit 0
+fi
+[ -e "$GOROOT/required" ] && echo example.com/mod
+exit 0
+`)
+
+	rc, cleanup := NewRemoteCache(nil)
+	defer cleanup()
+	checkModInfo(t, rc, "example.com/mod/a", "example.com/mod")
+
+	want := "list example.com/mod/a\nget example.com/mod/a\nlist example.com/mod/a\n"
+	if got := calls(); got != want {
 		t.Errorf("go commands run: got %q; want %q", got, want)
 	}
 }
